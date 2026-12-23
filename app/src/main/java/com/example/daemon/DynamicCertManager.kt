@@ -1,0 +1,225 @@
+package com.example.daemon
+
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.ExtendedKeyUsage
+import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.GeneralName
+import org.bouncycastle.asn1.x509.GeneralNames
+import org.bouncycastle.asn1.x509.KeyPurposeId
+import org.bouncycastle.asn1.x509.KeyUsage
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.openssl.PEMKeyPair
+import org.bouncycastle.openssl.PEMParser
+import org.bouncycastle.openssl.jcajce.JcaPEMKeyConverter
+import org.bouncycastle.openssl.jcajce.JcaPEMWriter
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import java.io.ByteArrayInputStream
+import java.io.StringReader
+import java.io.StringWriter
+import java.math.BigInteger
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.Security
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.util.Collections
+import java.util.Date
+
+class DynamicCertManager(
+    val caCert: X509Certificate,
+    val caPrivateKey: PrivateKey,
+) {
+    private val leafLock = Any()
+    private val leafKeyPair: KeyPair by lazy { generateRsaKeyPair(2048) }
+    private val leafCache = Collections.synchronizedMap(
+        object : LinkedHashMap<String, Pair<PrivateKey, Array<X509Certificate>>>(128, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<PrivateKey, Array<X509Certificate>>>?): Boolean {
+                return size > 256
+            }
+        }
+    )
+
+    fun getOrCreateLeaf(host: String): Pair<PrivateKey, Array<X509Certificate>> {
+        val cleanHost = host.trim().lowercase().ifBlank { "localhost" }
+        leafCache[cleanHost]?.let { return it }
+        synchronized(leafLock) {
+            leafCache[cleanHost]?.let { return it }
+            val now = System.currentTimeMillis()
+            val notBefore = Date(now - 24L * 60L * 60L * 1000L)
+            val notAfter = Date(now + 365L * 24L * 60L * 60L * 1000L)
+            val serial = BigInteger(128, SecureRandom()).abs()
+            val issuer = X500Name(caCert.subjectX500Principal.name)
+            val subject = X500Name("CN=$cleanHost, O=BigEye Proxy")
+
+            val builder = JcaX509v3CertificateBuilder(
+                issuer,
+                serial,
+                notBefore,
+                notAfter,
+                subject,
+                leafKeyPair.public,
+            )
+
+            val extUtils = JcaX509ExtensionUtils()
+            builder.addExtension(
+                Extension.subjectKeyIdentifier,
+                false,
+                extUtils.createSubjectKeyIdentifier(leafKeyPair.public),
+            )
+            builder.addExtension(
+                Extension.authorityKeyIdentifier,
+                false,
+                extUtils.createAuthorityKeyIdentifier(caCert),
+            )
+            builder.addExtension(Extension.basicConstraints, false, BasicConstraints(false))
+            builder.addExtension(
+                Extension.keyUsage,
+                true,
+                KeyUsage(KeyUsage.digitalSignature or KeyUsage.keyEncipherment),
+            )
+            builder.addExtension(
+                Extension.extendedKeyUsage,
+                false,
+                ExtendedKeyUsage(KeyPurposeId.id_kp_serverAuth),
+            )
+
+            val san = if (isIpLiteral(cleanHost)) {
+                GeneralNames(GeneralName(GeneralName.iPAddress, cleanHost))
+            } else {
+                val names = mutableListOf(GeneralName(GeneralName.dNSName, cleanHost))
+                if (!cleanHost.startsWith("*.") && cleanHost.count { it == '.' } >= 1) {
+                    names.add(GeneralName(GeneralName.dNSName, "*.$cleanHost"))
+                }
+                GeneralNames(names.toTypedArray())
+            }
+            builder.addExtension(Extension.subjectAlternativeName, false, san)
+
+            val signer = JcaContentSignerBuilder("SHA256withRSA")
+                .setProvider(bcProvider())
+                .build(caPrivateKey)
+            val holder = builder.build(signer)
+            val cert = JcaX509CertificateConverter()
+                .setProvider(bcProvider())
+                .getCertificate(holder)
+
+            val entry = leafKeyPair.private to arrayOf(cert, caCert)
+            leafCache[cleanHost] = entry
+            return entry
+        }
+    }
+
+    companion object {
+        init {
+            ensureProvider()
+        }
+
+        private fun bcProvider(): BouncyCastleProvider {
+            ensureProvider()
+            return Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) as BouncyCastleProvider
+        }
+
+        private fun ensureProvider() {
+            val existing = Security.getProvider(BouncyCastleProvider.PROVIDER_NAME)
+            if (existing == null || existing.javaClass != BouncyCastleProvider::class.java) {
+                Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME)
+                Security.insertProviderAt(BouncyCastleProvider(), 1)
+            }
+        }
+
+        fun generateRootCa(commonName: String = "BigEye Root CA"): Pair<String, String> {
+            ensureProvider()
+            val kp = generateRsaKeyPair(2048)
+            val now = System.currentTimeMillis()
+            val notBefore = Date(now - 24L * 60L * 60L * 1000L)
+            val notAfter = Date(now + 10L * 365L * 24L * 60L * 60L * 1000L)
+            val serial = BigInteger(128, SecureRandom()).abs()
+            val subject = X500Name("CN=$commonName, O=BigEye Security, OU=Root Inspection")
+
+            val builder = JcaX509v3CertificateBuilder(
+                subject,
+                serial,
+                notBefore,
+                notAfter,
+                subject,
+                kp.public,
+            )
+            val extUtils = JcaX509ExtensionUtils()
+            builder.addExtension(
+                Extension.subjectKeyIdentifier,
+                false,
+                extUtils.createSubjectKeyIdentifier(kp.public),
+            )
+            builder.addExtension(
+                Extension.authorityKeyIdentifier,
+                false,
+                extUtils.createAuthorityKeyIdentifier(kp.public),
+            )
+            builder.addExtension(Extension.basicConstraints, true, BasicConstraints(true))
+            builder.addExtension(
+                Extension.keyUsage,
+                true,
+                KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign or KeyUsage.digitalSignature),
+            )
+
+            val signer = JcaContentSignerBuilder("SHA256withRSA")
+                .setProvider(bcProvider())
+                .build(kp.private)
+            val cert = JcaX509CertificateConverter()
+                .setProvider(bcProvider())
+                .getCertificate(builder.build(signer))
+
+            return toPem(cert) to toPem(kp.private)
+        }
+
+        fun fromPem(certPem: String, keyPem: String): DynamicCertManager {
+            ensureProvider()
+            val cf = CertificateFactory.getInstance("X.509")
+            val cert = cf.generateCertificate(ByteArrayInputStream(certPem.toByteArray())) as X509Certificate
+            val converter = JcaPEMKeyConverter().setProvider(bcProvider())
+            val parsed = PEMParser(StringReader(keyPem)).use { it.readObject() }
+            val privateKey = when (parsed) {
+                is PEMKeyPair -> converter.getKeyPair(parsed).private
+                is org.bouncycastle.asn1.pkcs.PrivateKeyInfo -> converter.getPrivateKey(parsed)
+                else -> error("Unsupported CA private key format")
+            }
+            return DynamicCertManager(cert, privateKey)
+        }
+
+        fun computeAndroidCaFilename(certPem: String): String {
+            val cf = CertificateFactory.getInstance("X.509")
+            val cert = cf.generateCertificate(ByteArrayInputStream(certPem.toByteArray())) as X509Certificate
+            val encodedSubject = cert.subjectX500Principal.encoded
+            // Android / Conscrypt uses OpenSSL X509_NAME_hash_old (MD5 first 4 bytes little-endian)
+            val md5 = MessageDigest.getInstance("MD5").digest(encodedSubject)
+            val hashInt = ByteBuffer.wrap(md5, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int
+            return String.format("%08x.0", hashInt)
+        }
+
+        private fun generateRsaKeyPair(bits: Int): KeyPair {
+            val gen = KeyPairGenerator.getInstance("RSA")
+            gen.initialize(bits, SecureRandom())
+            return gen.generateKeyPair()
+        }
+
+        private fun toPem(obj: Any): String {
+            val sw = StringWriter()
+            JcaPEMWriter(sw).use { it.writeObject(obj) }
+            return sw.toString()
+        }
+
+        private fun isIpLiteral(host: String): Boolean {
+            if (host.contains(":")) return true
+            val parts = host.split('.')
+            return parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
+        }
+    }
+}

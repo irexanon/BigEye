@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BigEye</string>
+    <string name="module_description">Root network telemetry, HTTPS MITM inspector, Conscrypt APEX CA installer, and LSPosed SSL unpinning module.</string>
+
+    <!-- Navigation -->
+    <string name="nav_overview">Overview</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_capture">Capture</string>
+    <string name="nav_rules">Rules</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_settings">Settings</string>
+    <string name="cd_setup">Environment setup</string>
+    <string name="cd_clear">Clear</string>
+    <string name="cd_add_rule">Add rule</string>
+    <string name="cd_copy">Copy</string>
+    <string name="cd_share">Share</string>
+    <string name="cd_open_app">Open app</string>
+    <string name="cd_app_icon">Application icon</string>
+
+    <!-- Overview & Status -->
+    <string name="overview_title">BigEye</string>
+    <string name="overview_subtitle">Root Network &amp; MITM Monitor</string>
+    <string name="hero_title">Network &amp; MITM</string>
+    <string name="hero_idle_headline">Ready for capture</string>
+    <string name="hero_flows_label">flows</string>
+    <string name="status_root_granted">Root Active</string>
+    <string name="status_root_denied">Root Required</string>
+    <string name="status_root_checking">Checking su…</string>
+    <string name="status_daemon_running">Daemon Online</string>
+    <string name="status_daemon_stopped">Root Engine Stopped</string>
+    <string name="status_daemon_stopped_body">Start the root daemon and iptables redirector to inspect app data, DNS lookups, and HTTPS traffic.</string>
+    <string name="status_ca_installed">System CA Ready</string>
+    <string name="status_ca_missing">System CA Not Mounted</string>
+    <string name="status_ca_missing_body">Mount the BigEye Root CA into Android\'s Conscrypt APEX trust store so apps trust decrypted HTTPS traffic.</string>
+    <string name="status_lsposed_active">LSPosed Active</string>
+    <string name="status_lsposed_inactive">LSPosed Inactive</string>
+    <string name="action_start_engine">Start Engine</string>
+    <string name="action_stop_engine">Stop Engine</string>
+    <string name="action_refresh_status">Refresh Diagnostics</string>
+    <string name="action_grant_root">Request Root</string>
+    <string name="action_open_setup">Open Guided Setup</string>
+    <string name="action_mount_ca">Mount System CA</string>
+    <string name="range_1h">1h</string>
+    <string name="range_24h">24h</string>
+    <string name="range_7d">7d</string>
+    <string name="range_all">All</string>
+    <string name="label_uploaded">Uploaded</string>
+    <string name="label_downloaded">Downloaded</string>
+    <string name="label_active_flows">Captured Flows</string>
+    <string name="label_pinning_alerts">Pinning Alerts</string>
+    <string name="section_throughput">Activity Timeline</string>
+    <string name="section_shortcuts">Inspector &amp; Environment</string>
+    <string name="section_top_apps">Top Data Consumers</string>
+    <string name="shortcut_capture_title">HTTPS &amp; WebSocket Stream</string>
+    <string name="shortcut_setup_title">Root, CA &amp; LSPosed Setup</string>
+    <string name="shortcut_rules_title">Rewrite, Mirror &amp; Breakpoints</string>
+    <string name="empty_overview_title">No network activity yet</string>
+    <string name="empty_overview_body">Complete environment setup, enable MITM on target apps, and start the root engine to capture live requests and byte usage.</string>
+    <string name="root_required_banner_title">Root Access Needed</string>
+    <string name="root_required_banner_body">BigEye operates exclusively via su, app_process, and iptables with zero VpnService. Grant superuser in Magisk, KernelSU, or APatch.</string>
+
+    <!-- Guided Setup Screen -->
+    <string name="setup_title">Environment Setup</string>
+    <string name="setup_subtitle">Root, Conscrypt APEX CA &amp; LSPosed</string>
+    <string name="setup_section_steps">Guided Setup Checklist</string>
+    <string name="setup_step1_title">1. Superuser Shell (su)</string>
+    <string name="setup_step1_ok">Root granted via libsu mount-master shell</string>
+    <string name="setup_step1_fail">Tap to request superuser access in Magisk, KernelSU, or APatch</string>
+    <string name="setup_step2_title">2. Conscrypt APEX System CA</string>
+    <string name="setup_step2_ok">Mounted in /apex/com.android.conscrypt/cacerts (%1$s)</string>
+    <string name="setup_step2_fail">Required on Android 14–16 so apps trust BigEye HTTPS inspection</string>
+    <string name="setup_step3_title">3. LSPosed SSL Unpinning Module</string>
+    <string name="setup_step3_ok">%1$s (%2$s) • %3$d apps in scope</string>
+    <string name="setup_step3_fail">Enable BigEye in LSPosed Manager and scope apps that use certificate pinning</string>
+    <string name="setup_step4_title">4. Root MITM &amp; Telemetry Daemon</string>
+    <string name="setup_step4_ok">PID %1$d • Proxy :%2$d • DNS :%3$d</string>
+    <string name="setup_step4_fail">Starts Netty HTTPS MITM, UDP/53 DNS relay, and iptables redirector</string>
+    <string name="setup_action_open_lsposed">Open LSPosed Manager</string>
+    <string name="setup_action_export_ca">Share Root CA (.pem)</string>
+    <string name="setup_section_ca_tools">Trust Store Controls</string>
+    <string name="setup_section_diagnostics">Live Kernel &amp; iptables State</string>
+
+    <!-- Apps Screen & Detail -->
+    <string name="apps_title">Applications</string>
+    <string name="apps_search_hint">Search app name, package, or UID…</string>
+    <string name="filter_all">All</string>
+    <string name="filter_inspected">MITM On</string>
+    <string name="filter_blocked">Blocked</string>
+    <string name="filter_system">System</string>
+    <string name="sort_total_bytes">Sort: Total Data</string>
+    <string name="sort_sent">Sort: Sent</string>
+    <string name="sort_recent">Sort: Recent</string>
+    <string name="sort_name">Sort: Name</string>
+    <string name="badge_mitm">MITM</string>
+    <string name="badge_blocked">BLOCKED</string>
+    <string name="app_detail_policy">Root Interception Policy</string>
+    <string name="policy_inspect_https">Inspect HTTPS (iptables REDIRECT)</string>
+    <string name="policy_inspect_https_desc">Route TCP 80/443 for this UID through BigEye Netty MITM</string>
+    <string name="policy_drop_quic">Drop UDP/443 (Force HTTP/2)</string>
+    <string name="policy_drop_quic_desc">Downgrade QUIC/HTTP3 to TCP TLS so requests are captured</string>
+    <string name="policy_block_network">Block Network (Root Firewall)</string>
+    <string name="policy_block_network_desc">Drop all outbound traffic for this UID via BIGEYE_FILTER</string>
+    <string name="section_hourly_chart">Activity (24h)</string>
+    <string name="section_contacted_domains">Contacted Domains &amp; Hosts</string>
+    <string name="section_recent_app_flows">Recent Captured Flows</string>
+    <string name="empty_domains">No domains recorded for this app yet.</string>
+    <string name="empty_app_flows">No HTTP/HTTPS flows captured for this app yet.</string>
+
+    <!-- Capture Screen & Inspector -->
+    <string name="capture_title">Live Capture</string>
+    <string name="capture_search_hint">Filter host, path, method, or package…</string>
+    <string name="chip_all">All</string>
+    <string name="chip_https">HTTPS</string>
+    <string name="chip_ws">WebSocket</string>
+    <string name="chip_errors">Errors</string>
+    <string name="chip_pinned">Pinning</string>
+    <string name="chip_rewritten">Rewritten</string>
+    <string name="global_capture_label">Capture All User Apps</string>
+    <string name="global_capture_summary">Redirect all UID ≥ 10000 TCP traffic into BigEye MITM</string>
+    <string name="clear_flows_confirm">Clear Capture History</string>
+    <string name="empty_capture_title">Capture Stream Empty</string>
+    <string name="empty_capture_body">Start the Root Engine and enable MITM on one or more apps. Captured HTTP/1.1, HTTP/2, and WebSocket flows stream here in real time.</string>
+    <string name="flow_detail_title">Flow Inspector</string>
+    <string name="tab_overview">Overview</string>
+    <string name="tab_request">Request</string>
+    <string name="tab_response">Response</string>
+    <string name="tab_timing">Timing</string>
+    <string name="view_pretty">Pretty</string>
+    <string name="view_raw">Raw</string>
+    <string name="view_hex">Hex</string>
+    <string name="action_repeat">Repeat</string>
+    <string name="action_copy_curl">Copy cURL</string>
+    <string name="action_export_har">Export HAR</string>
+    <string name="pinning_warning_title">Native or Custom SSL Pinning Detected</string>
+    <string name="pinning_warning_body">TLS handshake failed with certificate rejection. Enable BigEye for this package in LSPosed Manager, or check if the app uses native BoringSSL/Flutter/Cronet pinning.</string>
+
+    <!-- Composer & Breakpoint -->
+    <string name="composer_title">Request Composer / Replay</string>
+    <string name="composer_send">Send Live Request</string>
+    <string name="composer_sending">Sending…</string>
+    <string name="composer_response_label">Live Replay Response</string>
+    <string name="breakpoint_title">Breakpoint Intercepted</string>
+    <string name="breakpoint_phase_req">REQUEST PAUSED</string>
+    <string name="breakpoint_phase_res">RESPONSE PAUSED</string>
+    <string name="breakpoint_continue">Continue</string>
+    <string name="breakpoint_drop">Drop Connection</string>
+
+    <!-- Rules & CA -->
+    <string name="rules_title">Rules</string>
+    <string name="section_rewrite_rules">Rewrite, Mirror, Breakpoint &amp; Block Rules</string>
+    <string name="action_new_rule">New Rule</string>
+    <string name="empty_rules">No rules configured yet. Tap New Rule to rewrite headers/bodies, mirror hosts, pause requests with breakpoints, or block domains.</string>
+    <string name="ca_install_apex">Mount CA to Conscrypt APEX &amp; System</string>
+    <string name="ca_remove_apex">Unmount / Remove System CA</string>
+    <string name="ca_regenerate">Regenerate Root CA</string>
+    <string name="ca_boot_script">Install Boot Persistence (/data/adb/service.d)</string>
+    <string name="ca_boot_script_summary">Automatically re-mount BigEye CA into Conscrypt APEX on reboot</string>
+    <string name="section_lsposed_status">LSPosed Scope</string>
+    <string name="lsposed_scope_title">Scoped Packages</string>
+    <string name="lsposed_no_scope">No packages scoped yet or LSPosed service unavailable. Open LSPosed Manager, enable BigEye, and select target apps.</string>
+    <string name="section_iptables_diag">Active iptables &amp; Daemon Diagnostics</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="section_environment_settings">Environment &amp; Engine</string>
+    <string name="section_display">Display</string>
+    <string name="section_network_ports">Proxy &amp; DNS Ports</string>
+    <string name="section_data">Telemetry Storage</string>
+    <string name="setting_theme">Appearance</string>
+    <string name="theme_system">Follow system</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="setting_dynamic_color">Dynamic color</string>
+    <string name="setting_dynamic_color_summary">Use wallpaper colors from Material You</string>
+    <string name="setting_show_system_apps">Show system apps</string>
+    <string name="setting_show_system_apps_summary">Include Android system packages in the app list</string>
+    <string name="setting_auto_ca">Auto-mount System CA</string>
+    <string name="setting_auto_ca_summary">Mount Conscrypt APEX CA automatically when starting the root engine</string>
+    <string name="setting_proxy_port">MITM Proxy Port</string>
+    <string name="setting_dns_port">DNS Relay Port</string>
+    <string name="setting_clear_db">Clear captured flows &amp; stats</string>
+    <string name="setting_clear_db_summary">Delete all recorded HTTP flows, domains, and byte totals</string>
+    <string name="save_changes">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+</resources>
