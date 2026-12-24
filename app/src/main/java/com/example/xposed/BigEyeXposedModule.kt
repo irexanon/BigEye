@@ -39,7 +39,7 @@ class BigEyeXposedModule : XposedModule() {
 
     override fun onPackageReady(param: PackageReadyParam) {
         val pkg = param.applicationInfo.packageName
-        if (pkg.startsWith("com.aistudio.bigeye") || Process.myUid() == Process.SYSTEM_UID) return
+        if (pkg == "com.bigeye.app" || pkg.startsWith("com.aistudio.bigeye") || Process.myUid() == Process.SYSTEM_UID) return
         if (!installed.compareAndSet(false, true)) return
 
         val prefs = runCatching { getRemotePreferences(XposedScopeMonitor.PREFS_GROUP) }.getOrNull()

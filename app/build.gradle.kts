@@ -14,7 +14,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.bigeye.eamuvj"
+    applicationId = "com.bigeye.app"
     minSdk = 26
     targetSdk = 37
     versionCode = 1

@@ -17,7 +17,7 @@ class ExampleUnitTest {
     @Test
     fun `system ca install script avoids rm on active mount and uses tmpfs plus nsenter`() {
         val script = SystemCaManager.buildInstallScript(
-            sourcePath = "/data/user/0/com.aistudio.bigeye.kqzmrx/files/ca/ab12cd34.0",
+            sourcePath = "/data/user/0/com.bigeye.app/files/ca/ab12cd34.0",
             hashName = "ab12cd34.0",
             installBootScript = true,
         )

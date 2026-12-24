@@ -105,7 +105,7 @@ class FirewallAndProxyTest {
             blockNetwork = true,
         )
         val bootScript = IptablesController.buildSafeBootScript(
-            packageName = "com.aistudio.bigeye.eamuvj",
+            packageName = "com.bigeye.app",
             appUid = 10100,
             proxyPort = 18080,
             dnsPort = 15353,
