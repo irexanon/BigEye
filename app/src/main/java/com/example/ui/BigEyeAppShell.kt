@@ -1,7 +1,14 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,13 +22,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Http
-import androidx.compose.material.icons.filled.SpaceDashboard
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Http
-import androidx.compose.material.icons.outlined.SpaceDashboard
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -31,8 +38,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -44,10 +53,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -78,8 +90,15 @@ import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.RulesAndSetupScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupScreen
-import com.example.ui.viewmodel.BigEyeViewModel
-import com.example.ui.viewmodel.ConnectionFilterChip
+import com.example.ui.viewmodel.AppDetailViewModel
+import com.example.ui.viewmodel.AppsViewModel
+import com.example.ui.viewmodel.BigEyeViewModelFactory
+import com.example.ui.viewmodel.FlowDetailViewModel
+import com.example.ui.viewmodel.InspectorViewModel
+import com.example.ui.viewmodel.LiveViewModel
+import com.example.ui.viewmodel.OverviewViewModel
+import com.example.ui.viewmodel.RulesAndSetupViewModel
+import com.example.ui.viewmodel.ShellViewModel
 
 private data class TopLevelDestination(
     val route: Any,
@@ -89,41 +108,92 @@ private data class TopLevelDestination(
     val testTag: String,
 )
 
+// Four short top-level tabs: Usage, Live, Captures, Apps
 private val TOP_LEVEL_DESTINATIONS = listOf(
-    TopLevelDestination(OverviewRoute, R.string.nav_overview, Icons.Filled.SpaceDashboard, Icons.Outlined.SpaceDashboard, "nav_overview"),
+    TopLevelDestination(OverviewRoute, R.string.nav_usage, Icons.Filled.BarChart, Icons.Outlined.BarChart, "nav_usage"),
+    TopLevelDestination(ActivityRoute, R.string.nav_live, Icons.Filled.GraphicEq, Icons.Outlined.GraphicEq, "nav_live"),
+    TopLevelDestination(InspectorRoute, R.string.nav_captures, Icons.Filled.Inventory2, Icons.Outlined.Inventory2, "nav_captures"),
     TopLevelDestination(AppsRoute, R.string.nav_apps, Icons.Filled.Apps, Icons.Outlined.Apps, "nav_apps"),
-    TopLevelDestination(ActivityRoute, R.string.nav_activity, Icons.Filled.History, Icons.Outlined.History, "nav_activity"),
-    TopLevelDestination(InspectorRoute, R.string.nav_inspector, Icons.Filled.Http, Icons.Outlined.Http, "nav_inspector"),
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
-fun BigEyeAppShell(viewModel: BigEyeViewModel) {
-    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
-    val activeBreakpoint by viewModel.activeBreakpoint.collectAsStateWithLifecycle()
-    val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
-    val daemonState by viewModel.daemonState.collectAsStateWithLifecycle()
+fun BigEyeAppShell(
+    shellViewModel: ShellViewModel,
+    viewModelFactory: BigEyeViewModelFactory,
+    requestNotificationPermissionOnLaunch: Boolean = true,
+) {
+    val shellState by shellViewModel.uiState.collectAsStateWithLifecycle()
+    val prefs = shellState.preferences
 
     if (!prefs.onboardingCompleted) {
-        FirstLaunchGuideScreen(viewModel = viewModel)
+        FirstLaunchGuideScreen(viewModel = shellViewModel)
         return
+    }
+
+    val overviewViewModel: OverviewViewModel = viewModel(factory = viewModelFactory)
+    val appsViewModel: AppsViewModel = viewModel(factory = viewModelFactory)
+    val appDetailViewModel: AppDetailViewModel = viewModel(factory = viewModelFactory)
+    val liveViewModel: LiveViewModel = viewModel(factory = viewModelFactory)
+    val inspectorViewModel: InspectorViewModel = viewModel(factory = viewModelFactory)
+    val flowDetailViewModel: FlowDetailViewModel = viewModel(factory = viewModelFactory)
+    val rulesViewModel: RulesAndSetupViewModel = viewModel(factory = viewModelFactory)
+
+    val context = LocalContext.current
+    val notifDeniedMsg = stringResource(R.string.notification_permission_denied_notice)
+    var promptedNotifPermission by rememberSaveable { mutableStateOf(false) }
+    val notifLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted) {
+            shellViewModel.postBanner(notifDeniedMsg)
+        }
+    }
+
+    LaunchedEffect(requestNotificationPermissionOnLaunch) {
+        if (requestNotificationPermissionOnLaunch &&
+            !promptedNotifPermission &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            val status = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+            promptedNotifPermission = true
+            if (status != PackageManager.PERMISSION_GRANTED) {
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = backStackEntry?.destination
     val snackbarHostState = remember { SnackbarHostState() }
+    val undoLabel = stringResource(R.string.action_undo)
 
     var selectedPaneAppUid by rememberSaveable { mutableStateOf<Int?>(null) }
     var selectedPaneTimelineUid by rememberSaveable { mutableStateOf<Int?>(null) }
     var selectedPaneFlowId by rememberSaveable { mutableStateOf<Long?>(null) }
 
-    LaunchedEffect(statusBanner) {
-        val msg = statusBanner
+    LaunchedEffect(shellState.statusBanner) {
+        val msg = shellState.statusBanner
         if (!msg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(msg)
-            viewModel.clearBanner()
+            shellViewModel.clearBanner()
+        }
+    }
+
+    LaunchedEffect(shellState.undoDomainEvent) {
+        val evt = shellState.undoDomainEvent
+        if (evt != null) {
+            val result = snackbarHostState.showSnackbar(
+                message = evt.message,
+                actionLabel = undoLabel,
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                shellViewModel.restoreDomainRule(evt.rule)
+            } else {
+                shellViewModel.clearUndoDomainEvent()
+            }
         }
     }
 
@@ -133,7 +203,9 @@ fun BigEyeAppShell(viewModel: BigEyeViewModel) {
         currentDest.hasRoute<ActivityRoute>() ||
         currentDest.hasRoute<InspectorRoute>()
 
-    val needsAttention = rootStatus == RootStatus.DENIED || (rootStatus == RootStatus.GRANTED && !daemonState.running)
+    val needsAttention = shellState.rootStatus == RootStatus.DENIED ||
+        shellState.activeAlerts.isNotEmpty() ||
+        (shellState.rootStatus == RootStatus.GRANTED && !shellState.daemonState.running)
 
     fun navigateTopLevel(destRoute: Any) {
         navController.navigate(destRoute) {
@@ -150,13 +222,14 @@ fun BigEyeAppShell(viewModel: BigEyeViewModel) {
         val useTwoPane = maxWidth >= 840.dp && maxHeight >= 480.dp
 
         Scaffold(
-            // Do not apply top statusBar insets here; each screen handles its own top header insets cleanly once.
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useRail && isTopLevel) {
-                    NavigationBar {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
                         TOP_LEVEL_DESTINATIONS.forEach { dest ->
                             val selected = currentDest?.hasRoute(dest.route::class) == true
                             val showDot = needsAttention && dest.route == OverviewRoute && !selected
@@ -171,7 +244,7 @@ fun BigEyeAppShell(viewModel: BigEyeViewModel) {
                                         )
                                     }
                                 },
-                                label = { Text(stringResource(dest.labelRes)) },
+                                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
                                 modifier = Modifier.testTag(dest.testTag),
                             )
                         }
@@ -204,7 +277,7 @@ fun BigEyeAppShell(viewModel: BigEyeViewModel) {
                                         )
                                     }
                                 },
-                                label = { Text(stringResource(dest.labelRes)) },
+                                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
                                 modifier = Modifier.testTag(dest.testTag),
                             )
                         }
@@ -212,179 +285,205 @@ fun BigEyeAppShell(viewModel: BigEyeViewModel) {
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = OverviewRoute,
-                    ) {
-                        composable<OverviewRoute> {
-                            OverviewScreen(
-                                viewModel = viewModel,
-                                onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
-                                onOpenAppsTab = { navigateTopLevel(AppsRoute) },
-                                onOpenTimeline = { chip ->
-                                    viewModel.setConnectionFilterChip(chip)
-                                    navigateTopLevel(ActivityRoute)
-                                },
-                                onOpenInspector = { navigateTopLevel(InspectorRoute) },
-                                onOpenSettings = { navController.navigate(SettingsRoute) },
-                            )
-                        }
-                        composable<AppsRoute> {
-                            if (useTwoPane) {
-                                BackHandler(enabled = selectedPaneAppUid != null) {
-                                    selectedPaneAppUid = null
-                                }
-                                Row(modifier = Modifier.fillMaxSize()) {
-                                    Box(modifier = Modifier.weight(0.44f).fillMaxHeight()) {
-                                        AppsScreen(
-                                            viewModel = viewModel,
-                                            onOpenAppDetail = { uid -> selectedPaneAppUid = uid },
-                                            onOpenSettings = { navController.navigate(SettingsRoute) },
-                                        )
-                                    }
-                                    VerticalDivider(modifier = Modifier.width(1.dp).fillMaxHeight())
-                                    Box(modifier = Modifier.weight(0.56f).fillMaxHeight()) {
-                                        val uid = selectedPaneAppUid
-                                        if (uid != null) {
-                                            AppDetailScreen(
-                                                uid = uid,
-                                                viewModel = viewModel,
-                                                onBack = { selectedPaneAppUid = null },
-                                                onOpenFlow = { flowId -> navController.navigate(FlowDetailRoute(flowId)) },
-                                            )
-                                        } else {
-                                            InlineEmptyMessage(
-                                                title = stringResource(R.string.apps_select_detail_title),
-                                                body = stringResource(R.string.apps_select_detail_body),
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                AppsScreen(
-                                    viewModel = viewModel,
+                    SharedTransitionLayout {
+                        val sharedScope = this@SharedTransitionLayout
+                        NavHost(
+                            navController = navController,
+                            startDestination = OverviewRoute,
+                        ) {
+                            composable<OverviewRoute> {
+                                OverviewScreen(
+                                    viewModel = overviewViewModel,
+                                    onToggleRootEngine = shellViewModel::toggleRootEngine,
+                                    onDismissAlert = shellViewModel::dismissAlert,
                                     onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
+                                    onOpenAppsTab = { navigateTopLevel(AppsRoute) },
+                                    onOpenTimeline = { chip ->
+                                        liveViewModel.setConnectionFilterChip(chip)
+                                        navigateTopLevel(ActivityRoute)
+                                    },
+                                    onOpenInspector = { navigateTopLevel(InspectorRoute) },
+                                    onOpenRules = { navController.navigate(RulesRoute) },
+                                    onOpenSetup = { navController.navigate(SetupRoute) },
                                     onOpenSettings = { navController.navigate(SettingsRoute) },
+                                    sharedTransitionScope = sharedScope,
+                                    animatedVisibilityScope = this@composable,
                                 )
                             }
-                        }
-                        composable<AppDetailRoute> { entry ->
-                            val route = entry.toRoute<AppDetailRoute>()
-                            AppDetailScreen(
-                                uid = route.uid,
-                                viewModel = viewModel,
-                                onBack = { navController.popBackStack() },
-                                onOpenFlow = { flowId -> navController.navigate(FlowDetailRoute(flowId)) },
-                            )
-                        }
-                        composable<ActivityRoute> {
-                            if (useTwoPane) {
-                                BackHandler(enabled = selectedPaneTimelineUid != null) {
-                                    selectedPaneTimelineUid = null
-                                }
-                                Row(modifier = Modifier.fillMaxSize()) {
-                                    Box(modifier = Modifier.weight(0.46f).fillMaxHeight()) {
-                                        ActivityScreen(
-                                            viewModel = viewModel,
-                                            onOpenAppDetail = { uid -> selectedPaneTimelineUid = uid },
-                                            onOpenSettings = { navController.navigate(SettingsRoute) },
-                                        )
+                            composable<AppsRoute> {
+                                if (useTwoPane) {
+                                    BackHandler(enabled = selectedPaneAppUid != null) {
+                                        selectedPaneAppUid = null
                                     }
-                                    VerticalDivider(modifier = Modifier.width(1.dp).fillMaxHeight())
-                                    Box(modifier = Modifier.weight(0.54f).fillMaxHeight()) {
-                                        val uid = selectedPaneTimelineUid
-                                        if (uid != null) {
-                                            AppDetailScreen(
-                                                uid = uid,
-                                                viewModel = viewModel,
-                                                onBack = { selectedPaneTimelineUid = null },
-                                                onOpenFlow = { flowId -> navController.navigate(FlowDetailRoute(flowId)) },
-                                            )
-                                        } else {
-                                            InlineEmptyMessage(
-                                                title = stringResource(R.string.apps_select_detail_title),
-                                                body = stringResource(R.string.apps_select_detail_body),
+                                    Row(modifier = Modifier.fillMaxSize()) {
+                                        Box(modifier = Modifier.weight(0.44f).fillMaxHeight()) {
+                                            AppsScreen(
+                                                viewModel = appsViewModel,
+                                                onOpenAppDetail = { uid -> selectedPaneAppUid = uid },
+                                                onOpenSettings = { navController.navigate(SettingsRoute) },
                                             )
                                         }
+                                        VerticalDivider(modifier = Modifier.width(1.dp).fillMaxHeight())
+                                        Box(modifier = Modifier.weight(0.56f).fillMaxHeight()) {
+                                            val uid = selectedPaneAppUid
+                                            if (uid != null) {
+                                                AppDetailScreen(
+                                                    uid = uid,
+                                                    viewModel = appDetailViewModel,
+                                                    onBack = { selectedPaneAppUid = null },
+                                                    onOpenFlow = { flowId -> navController.navigate(FlowDetailRoute(flowId)) },
+                                                    onOpenSetup = { navController.navigate(SetupRoute) },
+                                                )
+                                            } else {
+                                                InlineEmptyMessage(
+                                                    title = stringResource(R.string.apps_select_detail_title),
+                                                    body = stringResource(R.string.apps_select_detail_body),
+                                                )
+                                            }
+                                        }
                                     }
+                                } else {
+                                    AppsScreen(
+                                        viewModel = appsViewModel,
+                                        onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
+                                        onOpenSettings = { navController.navigate(SettingsRoute) },
+                                        sharedTransitionScope = sharedScope,
+                                        animatedVisibilityScope = this@composable,
+                                    )
                                 }
-                            } else {
-                                ActivityScreen(
-                                    viewModel = viewModel,
-                                    onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
-                                    onOpenSettings = { navController.navigate(SettingsRoute) },
-                                )
                             }
-                        }
-                        composable<InspectorRoute> {
-                            if (useTwoPane) {
-                                BackHandler(enabled = selectedPaneFlowId != null) {
-                                    selectedPaneFlowId = null
-                                }
-                                Row(modifier = Modifier.fillMaxSize()) {
-                                    Box(modifier = Modifier.weight(0.48f).fillMaxHeight()) {
-                                        InspectorScreen(
-                                            viewModel = viewModel,
-                                            onOpenFlow = { flowId -> selectedPaneFlowId = flowId },
-                                            onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
-                                            onOpenSettings = { navController.navigate(SettingsRoute) },
-                                            onOpenFullDiagnostics = { navController.navigate(SetupRoute) },
-                                        )
-                                    }
-                                    VerticalDivider(modifier = Modifier.width(1.dp).fillMaxHeight())
-                                    Box(modifier = Modifier.weight(0.52f).fillMaxHeight()) {
-                                        val fid = selectedPaneFlowId
-                                        if (fid != null) {
-                                            FlowDetailScreen(
-                                                flowId = fid,
-                                                viewModel = viewModel,
-                                                onBack = { selectedPaneFlowId = null },
-                                            )
-                                        } else {
-                                            InlineEmptyMessage(
-                                                title = stringResource(R.string.activity_select_detail_title),
-                                                body = stringResource(R.string.activity_select_detail_body),
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                InspectorScreen(
-                                    viewModel = viewModel,
+                            composable<AppDetailRoute> { entry ->
+                                val route = entry.toRoute<AppDetailRoute>()
+                                AppDetailScreen(
+                                    uid = route.uid,
+                                    viewModel = appDetailViewModel,
+                                    onBack = { navController.popBackStack() },
                                     onOpenFlow = { flowId -> navController.navigate(FlowDetailRoute(flowId)) },
-                                    onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
-                                    onOpenSettings = { navController.navigate(SettingsRoute) },
-                                    onOpenFullDiagnostics = { navController.navigate(SetupRoute) },
+                                    onOpenSetup = { navController.navigate(SetupRoute) },
+                                    sharedTransitionScope = sharedScope,
+                                    animatedVisibilityScope = this@composable,
                                 )
                             }
-                        }
-                        composable<FlowDetailRoute> { entry ->
-                            val route = entry.toRoute<FlowDetailRoute>()
-                            FlowDetailScreen(
-                                flowId = route.flowId,
-                                viewModel = viewModel,
-                                onBack = { navController.popBackStack() },
-                            )
-                        }
-                        composable<RulesRoute> {
-                            RulesAndSetupScreen(
-                                viewModel = viewModel,
-                                onOpenSetup = { navController.navigate(SetupRoute) },
-                                onBack = { navController.popBackStack() },
-                            )
-                        }
-                        composable<SetupRoute> {
-                            SetupScreen(
-                                viewModel = viewModel,
-                                onBack = { navController.popBackStack() },
-                            )
-                        }
-                        composable<SettingsRoute> {
-                            SettingsScreen(
-                                viewModel = viewModel,
-                                onBack = { navController.popBackStack() },
-                                onOpenSetup = { navController.navigate(SetupRoute) },
-                            )
+                            composable<ActivityRoute> {
+                                if (useTwoPane) {
+                                    BackHandler(enabled = selectedPaneTimelineUid != null) {
+                                        selectedPaneTimelineUid = null
+                                    }
+                                    Row(modifier = Modifier.fillMaxSize()) {
+                                        Box(modifier = Modifier.weight(0.46f).fillMaxHeight()) {
+                                            ActivityScreen(
+                                                viewModel = liveViewModel,
+                                                onToggleRootEngine = shellViewModel::toggleRootEngine,
+                                                onOpenAppDetail = { uid -> selectedPaneTimelineUid = uid },
+                                                onOpenSettings = { navController.navigate(SettingsRoute) },
+                                            )
+                                        }
+                                        VerticalDivider(modifier = Modifier.width(1.dp).fillMaxHeight())
+                                        Box(modifier = Modifier.weight(0.54f).fillMaxHeight()) {
+                                            val uid = selectedPaneTimelineUid
+                                            if (uid != null) {
+                                                AppDetailScreen(
+                                                    uid = uid,
+                                                    viewModel = appDetailViewModel,
+                                                    onBack = { selectedPaneTimelineUid = null },
+                                                    onOpenFlow = { flowId -> navController.navigate(FlowDetailRoute(flowId)) },
+                                                    onOpenSetup = { navController.navigate(SetupRoute) },
+                                                )
+                                            } else {
+                                                InlineEmptyMessage(
+                                                    title = stringResource(R.string.apps_select_detail_title),
+                                                    body = stringResource(R.string.apps_select_detail_body),
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    ActivityScreen(
+                                        viewModel = liveViewModel,
+                                        onToggleRootEngine = shellViewModel::toggleRootEngine,
+                                        onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
+                                        onOpenSettings = { navController.navigate(SettingsRoute) },
+                                        sharedTransitionScope = sharedScope,
+                                        animatedVisibilityScope = this@composable,
+                                    )
+                                }
+                            }
+                            composable<InspectorRoute> {
+                                if (useTwoPane) {
+                                    BackHandler(enabled = selectedPaneFlowId != null) {
+                                        selectedPaneFlowId = null
+                                    }
+                                    Row(modifier = Modifier.fillMaxSize()) {
+                                        Box(modifier = Modifier.weight(0.48f).fillMaxHeight()) {
+                                            InspectorScreen(
+                                                viewModel = inspectorViewModel,
+                                                onToggleRootEngine = shellViewModel::toggleRootEngine,
+                                                onOpenFlow = { flowId -> selectedPaneFlowId = flowId },
+                                                onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
+                                                onOpenSettings = { navController.navigate(SettingsRoute) },
+                                                onOpenFullDiagnostics = { navController.navigate(SetupRoute) },
+                                            )
+                                        }
+                                        VerticalDivider(modifier = Modifier.width(1.dp).fillMaxHeight())
+                                        Box(modifier = Modifier.weight(0.52f).fillMaxHeight()) {
+                                            val fid = selectedPaneFlowId
+                                            if (fid != null) {
+                                                FlowDetailScreen(
+                                                    flowId = fid,
+                                                    viewModel = flowDetailViewModel,
+                                                    onBack = { selectedPaneFlowId = null },
+                                                )
+                                            } else {
+                                                InlineEmptyMessage(
+                                                    title = stringResource(R.string.activity_select_detail_title),
+                                                    body = stringResource(R.string.activity_select_detail_body),
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    InspectorScreen(
+                                        viewModel = inspectorViewModel,
+                                        onToggleRootEngine = shellViewModel::toggleRootEngine,
+                                        onOpenFlow = { flowId -> navController.navigate(FlowDetailRoute(flowId)) },
+                                        onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
+                                        onOpenSettings = { navController.navigate(SettingsRoute) },
+                                        onOpenFullDiagnostics = { navController.navigate(SetupRoute) },
+                                    )
+                                }
+                            }
+                            composable<FlowDetailRoute> { entry ->
+                                val route = entry.toRoute<FlowDetailRoute>()
+                                FlowDetailScreen(
+                                    flowId = route.flowId,
+                                    viewModel = flowDetailViewModel,
+                                    onBack = { navController.popBackStack() },
+                                )
+                            }
+                            composable<RulesRoute> {
+                                RulesAndSetupScreen(
+                                    viewModel = rulesViewModel,
+                                    onOpenSetup = { navController.navigate(SetupRoute) },
+                                    onBack = { navController.popBackStack() },
+                                )
+                            }
+                            composable<SetupRoute> {
+                                SetupScreen(
+                                    viewModel = rulesViewModel,
+                                    onToggleRootEngine = shellViewModel::toggleRootEngine,
+                                    onRestoreNetworkPanic = shellViewModel::restoreNetworkPanic,
+                                    onBack = { navController.popBackStack() },
+                                )
+                            }
+                            composable<SettingsRoute> {
+                                SettingsScreen(
+                                    viewModel = rulesViewModel,
+                                    onRestoreNetworkPanic = shellViewModel::restoreNetworkPanic,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenSetup = { navController.navigate(SetupRoute) },
+                                    onOpenRules = { navController.navigate(RulesRoute) },
+                                )
+                            }
                         }
                     }
                 }
@@ -392,11 +491,11 @@ fun BigEyeAppShell(viewModel: BigEyeViewModel) {
         }
     }
 
-    activeBreakpoint?.let { bp ->
+    shellState.activeBreakpoint?.let { bp ->
         BreakpointInterceptSheet(
             breakpoint = bp,
             onContinue = { method, path, statusCode, headersJson, body ->
-                viewModel.resolveBreakpoint(
+                shellViewModel.resolveBreakpoint(
                     interceptId = bp.interceptId,
                     drop = false,
                     method = method,
@@ -407,7 +506,7 @@ fun BigEyeAppShell(viewModel: BigEyeViewModel) {
                 )
             },
             onDrop = {
-                viewModel.resolveBreakpoint(
+                shellViewModel.resolveBreakpoint(
                     interceptId = bp.interceptId,
                     drop = true,
                     method = bp.method,

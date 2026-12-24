@@ -80,9 +80,10 @@ class ExampleUnitTest {
         // UID 10202 targeted REDIRECT + QUIC drop on v4 and v6
         assertTrue(script.contains("--uid-owner 10202 -p tcp --dport 443 -j REDIRECT --to-ports 18888"))
         assertTrue(script.contains("ip6tables -t filter -A BIGEYE_FILTER6 -m owner --uid-owner 10202 -p udp --dport 443 -j DROP"))
-        // Per-domain resolved IP blocks on both v4 and v6
-        assertTrue(script.contains("iptables -t filter -A BIGEYE_FILTER -m owner --uid-owner 10203 -d 93.184.216.34 -j DROP"))
-        assertTrue(script.contains("ip6tables -t filter -A BIGEYE_FILTER6 -m owner --uid-owner 10203 -d 2606:2800:220:1:248:1893:25c8:1946 -j DROP"))
+        // Per-domain blocks must NOT drop shared CDN IPs in iptables (enforced via DNS NXDOMAIN + TLS SNI)
+        assertFalse(script.contains("-d 93.184.216.34 -j DROP"))
+        assertFalse(script.contains("-d 2606:2800:220:1:248:1893:25c8:1946 -j DROP"))
+        assertTrue(script.contains("--dport 53 -j REDIRECT --to-ports 18853"))
     }
 
     @Test

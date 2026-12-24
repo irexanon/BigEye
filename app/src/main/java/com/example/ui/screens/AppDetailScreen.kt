@@ -1,15 +1,24 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Launch
@@ -18,9 +27,13 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Http
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,8 +49,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -45,12 +58,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.local.AppInspectionPolicyEntity
 import com.example.ui.common.ActivityBucketUi
+import com.example.ui.common.AlertContainerShape
 import com.example.ui.common.AppIconAvatar
 import com.example.ui.common.BigEyeFlexibleTopBar
 import com.example.ui.common.ExpressiveActivityChart
+import com.example.data.prefs.FeatureGuideId
+import com.example.ui.common.FeatureGuideSheet
+import com.example.ui.common.FloatingActionToolbar
 import com.example.ui.common.PeriodChip
+import com.example.ui.common.PinningBypassWarningDialog
 import com.example.ui.common.SectionHeader
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
@@ -60,51 +77,40 @@ import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.common.formatRelativeTime
 import com.example.ui.common.formatTimestamp
-import com.example.ui.theme.BigEyeSeededTheme
+import com.example.ui.common.sharedElementIfAvailable
 import com.example.ui.theme.MonoCodeStyle
-import com.example.ui.theme.extractAppSeedColor
-import com.example.ui.viewmodel.BigEyeViewModel
+import com.example.ui.theme.TabularStatStyle
+import com.example.ui.viewmodel.AppDetailViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun AppDetailScreen(
     uid: Int,
-    viewModel: BigEyeViewModel,
+    viewModel: AppDetailViewModel,
     onBack: () -> Unit,
     onOpenFlow: (Long) -> Unit,
+    onOpenSetup: () -> Unit = {},
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
-    val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
-    val appInfo = remember(installedApps, uid) { installedApps.firstOrNull { it.uid == uid } }
-    val context = LocalContext.current
+    val stateFlow = remember(uid, viewModel) { viewModel.observeDetailState(uid) }
+    val state by stateFlow.collectAsStateWithLifecycle()
 
-    val seedColor = remember(appInfo?.packageName) {
-        val pkg = appInfo?.packageName ?: return@remember null
-        val drawable = runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
-        extractAppSeedColor(drawable)
-    }
-
-    val since24h = remember { System.currentTimeMillis() - 86_400_000L }
-    val appStats by viewModel.observeAppStats(uid).collectAsStateWithLifecycle(initialValue = null)
-    val policyState by viewModel.observePolicyForUid(uid).collectAsStateWithLifecycle(initialValue = null)
-    val domains by viewModel.observeDomainsForUid(uid).collectAsStateWithLifecycle(initialValue = emptyList())
-    val domainRules by viewModel.observeDomainRulesForUid(uid).collectAsStateWithLifecycle(initialValue = emptyList())
-    val buckets by viewModel.observeBucketsForUid(uid, since24h).collectAsStateWithLifecycle(initialValue = emptyList())
-    val connections by viewModel.observeConnectionsForUid(uid).collectAsStateWithLifecycle(initialValue = emptyList())
-    val flows by viewModel.observeFlowsForUid(uid).collectAsStateWithLifecycle(initialValue = emptyList())
+    val appInfo = state.appInfo
+    val appStats = state.appStats
+    val policy = state.policy
+    val domains = state.domains
+    val blockedDomainSet = state.blockedDomainSet
+    val buckets = state.buckets
+    val flows = state.flows
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var selectedBucketIdx by remember { mutableStateOf<Int?>(null) }
+    var showPinningDialog by remember { mutableStateOf(false) }
+    var showDeepCaptureGuide by remember { mutableStateOf(false) }
 
-    val policy = policyState ?: AppInspectionPolicyEntity(
-        uid = uid,
-        packageName = appInfo?.packageName ?: "uid.$uid",
-        inspectHttps = false,
-        dropQuic = true,
-        blockNetwork = false,
-        bypassPinningHint = true,
-    )
-
-    val chartBuckets = remember(buckets, flows) {
+    val labelNow = stringResource(R.string.label_now)
+    val chartBuckets = run {
         val bucketCount = 12
         val windowMs = 86_400_000L
         val step = windowMs / bucketCount
@@ -132,7 +138,7 @@ fun AppDetailScreen(
             val slotEnd = now - (bucketCount - 1 - i) * step
             ActivityBucketUi(
                 index = i,
-                label = if (i == bucketCount - 1) "Now" else "-${(bucketCount - 1 - i) * 2}h",
+                label = if (i == bucketCount - 1) labelNow else stringResource(R.string.label_hours_ago, (bucketCount - 1 - i) * 2),
                 sentBytes = sent[i],
                 receivedBytes = recv[i],
                 blockedCount = blocked[i],
@@ -143,75 +149,179 @@ fun AppDetailScreen(
     }
 
     val selectedBucket = selectedBucketIdx?.let { chartBuckets.getOrNull(it) }
-    val filteredConnections = remember(connections, selectedBucket) {
-        if (selectedBucket == null) connections
-        else connections.filter { it.timestamp in selectedBucket.startMs..selectedBucket.endMs }
-    }
-    val blockedDomainSet = remember(domainRules) {
-        domainRules.filter { it.blockTraffic }.map { it.domain.lowercase() }.toSet()
-    }
+    val sentTotal = appStats?.bytesSent ?: 0L
+    val recvTotal = appStats?.bytesReceived ?: 0L
+    val bgTotal = (appStats?.backgroundTxBytes ?: 0L) + (appStats?.backgroundRxBytes ?: 0L)
 
-    BigEyeSeededTheme(seedColor = seedColor) {
-        Scaffold(
-            modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            topBar = {
-                BigEyeFlexibleTopBar(
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            BigEyeFlexibleTopBar(
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AppIconAvatar(
+                            packageName = appInfo?.packageName ?: "",
+                            appName = appInfo?.appName ?: "U",
+                            size = 42.dp,
+                            modifier = Modifier.sharedElementIfAvailable(
+                                key = "app_icon_$uid",
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope,
+                            ),
+                        )
+                        Text(
+                            text = appInfo?.appName ?: "UID $uid",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.sharedElementIfAvailable(
+                                key = "app_name_$uid",
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope,
+                            ),
+                        )
+                    }
+                },
+                subtitle = "${appInfo?.packageName ?: "uid.$uid"} • UID $uid",
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("app_detail_back")) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                        )
+                    }
+                },
+                actions = {
+                    if (appInfo != null) {
+                        IconButton(
+                            onClick = { viewModel.launchApp(appInfo.packageName) },
+                            modifier = Modifier.testTag("launch_target_app_button"),
                         ) {
-                            AppIconAvatar(
-                                packageName = appInfo?.packageName ?: "",
-                                appName = appInfo?.appName ?: "U",
-                                size = 36.dp,
-                            )
-                            Text(
-                                text = appInfo?.appName ?: "UID $uid",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    subtitle = "${appInfo?.packageName ?: "uid.$uid"} • UID $uid",
-                    navigationIcon = {
-                        IconButton(onClick = onBack, modifier = Modifier.testTag("app_detail_back")) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = stringResource(R.string.cd_back),
+                                imageVector = Icons.AutoMirrored.Outlined.Launch,
+                                contentDescription = stringResource(R.string.cd_open_app),
                             )
                         }
-                    },
-                    actions = {
-                        if (appInfo != null) {
-                            IconButton(
-                                onClick = { viewModel.launchApp(appInfo.packageName) },
-                                modifier = Modifier.testTag("launch_target_app_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.Launch,
-                                    contentDescription = stringResource(R.string.cd_open_app),
-                                )
-                            }
-                        }
-                    },
-                    scrollBehavior = scrollBehavior,
-                )
-            },
-        ) { padding ->
+                    }
+                },
+                scrollBehavior = scrollBehavior,
+            )
+        },
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                item(key = "app_stat_blocks") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 720.dp)
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        ConnectedStatBlock(
+                            label = stringResource(R.string.label_sent),
+                            value = formatBytes(sentTotal),
+                            valueColor = MaterialTheme.colorScheme.tertiary,
+                            shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 4.dp, bottomEnd = 4.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        ConnectedStatBlock(
+                            label = stringResource(R.string.label_received),
+                            value = formatBytes(recvTotal),
+                            valueColor = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        ConnectedStatBlock(
+                            label = stringResource(R.string.label_background),
+                            value = formatBytes(bgTotal),
+                            valueColor = MaterialTheme.colorScheme.onSurface,
+                            shape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 24.dp, bottomEnd = 24.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                if (policy.inspectHttps) {
+                    item(key = "app_quic_notice") {
+                        Surface(
+                            shape = AlertContainerShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 720.dp)
+                                .padding(bottom = 8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Outlined.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = stringResource(R.string.inspector_quic_notice),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "chart_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 720.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SectionHeader(
+                            title = stringResource(R.string.section_hourly_chart),
+                            trailing = selectedBucket?.let { "${it.label}: ↑${formatBytes(it.sentBytes)} ↓${formatBytes(it.receivedBytes)}" },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (selectedBucket != null) {
+                            PeriodChip(
+                                label = selectedBucket.label,
+                                onClear = { selectedBucketIdx = null },
+                            )
+                        }
+                    }
+                }
+
+                item(key = "chart_box") {
+                    Surface(
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 720.dp)
+                            .padding(bottom = 8.dp),
+                    ) {
+                        ExpressiveActivityChart(
+                            buckets = chartBuckets,
+                            selectedIndex = selectedBucketIdx,
+                            onSelectIndex = { selectedBucketIdx = it },
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+
                 item(key = "policy_header") {
                     SectionHeader(
                         title = stringResource(R.string.app_detail_policy),
-                        trailing = "↑${formatBytes(appStats?.bytesSent ?: 0L)} ↓${formatBytes(appStats?.bytesReceived ?: 0L)}",
                         modifier = Modifier.widthIn(max = 720.dp),
                     )
                 }
@@ -249,14 +359,18 @@ fun AppDetailScreen(
                             summary = stringResource(R.string.policy_inspect_https_desc),
                             checked = policy.inspectHttps,
                             onCheckedChange = { checked ->
-                                viewModel.updateAppPolicy(
-                                    uid = uid,
-                                    packageName = policy.packageName,
-                                    inspectHttps = checked,
-                                    dropQuic = policy.dropQuic,
-                                    blockNetwork = policy.blockNetwork,
-                                    bypassPinningHint = policy.bypassPinningHint,
-                                )
+                                if (checked && !state.hasSeenGuide(FeatureGuideId.DEEP_CAPTURE)) {
+                                    showDeepCaptureGuide = true
+                                } else {
+                                    viewModel.updateAppPolicy(
+                                        uid = uid,
+                                        packageName = policy.packageName,
+                                        inspectHttps = checked,
+                                        dropQuic = policy.dropQuic,
+                                        blockNetwork = policy.blockNetwork,
+                                        bypassPinningHint = policy.bypassPinningHint,
+                                    )
+                                }
                             },
                             leadingContent = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
                             index = 1,
@@ -289,14 +403,18 @@ fun AppDetailScreen(
                             summary = stringResource(R.string.policy_bypass_pinning_desc),
                             checked = policy.bypassPinningHint,
                             onCheckedChange = { checked ->
-                                viewModel.updateAppPolicy(
-                                    uid = uid,
-                                    packageName = policy.packageName,
-                                    inspectHttps = policy.inspectHttps,
-                                    dropQuic = policy.dropQuic,
-                                    blockNetwork = policy.blockNetwork,
-                                    bypassPinningHint = checked,
-                                )
+                                if (checked) {
+                                    showPinningDialog = true
+                                } else {
+                                    viewModel.updateAppPolicy(
+                                        uid = uid,
+                                        packageName = policy.packageName,
+                                        inspectHttps = policy.inspectHttps,
+                                        dropQuic = policy.dropQuic,
+                                        blockNetwork = policy.blockNetwork,
+                                        bypassPinningHint = false,
+                                    )
+                                }
                             },
                             leadingContent = { Icon(Icons.Outlined.Extension, contentDescription = null) },
                             index = 3,
@@ -306,50 +424,10 @@ fun AppDetailScreen(
                     }
                 }
 
-                item(key = "chart_header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 720.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SectionHeader(
-                            title = stringResource(R.string.section_hourly_chart),
-                            trailing = selectedBucket?.let { "${it.label}: ↑${formatBytes(it.sentBytes)} ↓${formatBytes(it.receivedBytes)}" },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (selectedBucket != null) {
-                            PeriodChip(
-                                label = selectedBucket.label,
-                                onClear = { selectedBucketIdx = null },
-                            )
-                        }
-                    }
-                }
-
-                item(key = "chart_box") {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceBright,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 720.dp)
-                            .padding(bottom = 8.dp),
-                    ) {
-                        ExpressiveActivityChart(
-                            buckets = chartBuckets,
-                            selectedIndex = selectedBucketIdx,
-                            onSelectIndex = { selectedBucketIdx = it },
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
-                }
-
                 item(key = "domains_header") {
                     SectionHeader(
                         title = stringResource(R.string.section_contacted_domains),
-                        trailing = "${domains.size} hosts",
+                        trailing = "${domains.size}",
                         modifier = Modifier.widthIn(max = 720.dp),
                     )
                 }
@@ -367,7 +445,7 @@ fun AppDetailScreen(
                         )
                     }
                 } else {
-                    val domSlice = domains.take(20)
+                    val domSlice = domains.take(25)
                     itemsIndexed(domSlice, key = { _, d -> d.id }) { idx, dom ->
                         val isDomainBlocked = dom.domain.lowercase() in blockedDomainSet ||
                             blockedDomainSet.any { dom.domain.lowercase().endsWith(".$it") }
@@ -386,9 +464,16 @@ fun AppDetailScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
+                                    if (dom.countryCode.isNotBlank()) {
+                                        SmallBadge(
+                                            text = dom.countryCode,
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     if (isDomainBlocked) {
                                         SmallBadge(
-                                            text = "BLOCKED",
+                                            text = stringResource(R.string.badge_blocked),
                                             containerColor = MaterialTheme.colorScheme.errorContainer,
                                             contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                         )
@@ -397,8 +482,12 @@ fun AppDetailScreen(
                             },
                             leadingContent = { Icon(Icons.Outlined.Dns, contentDescription = null) },
                             supportingContent = {
-                                val blk = if (dom.blockedCount > 0) " • ${dom.blockedCount} blocked" else ""
-                                Text("${dom.hitCount} hits$blk • ${formatRelativeTime(dom.lastSeenAt)}")
+                                val proto = if (dom.lastProtocol.isNotBlank()) "${dom.lastProtocol} • " else ""
+                                val hitsText = stringResource(R.string.label_hits_count, dom.hitCount)
+                                val blk = if (dom.blockedCount > 0) {
+                                    " • ${stringResource(R.string.label_blocked_count, dom.blockedCount)}"
+                                } else ""
+                                Text("$proto$hitsText$blk • ${formatRelativeTime(dom.lastSeenAt)}")
                             },
                             trailingContent = {
                                 Row(
@@ -407,9 +496,9 @@ fun AppDetailScreen(
                                 ) {
                                     if (dom.bytesSent + dom.bytesReceived > 0L) {
                                         Text(
-                                            text = "↑${formatBytes(dom.bytesSent)} ↓${formatBytes(dom.bytesReceived)}",
-                                            style = MonoCodeStyle,
-                                            color = MaterialTheme.colorScheme.secondary,
+                                            text = "↑${formatBytes(dom.bytesSent)}",
+                                            style = TabularStatStyle,
+                                            color = MaterialTheme.colorScheme.tertiary,
                                         )
                                     }
                                     FilledTonalIconButton(
@@ -427,46 +516,6 @@ fun AppDetailScreen(
                                         )
                                     }
                                 }
-                            },
-                            modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .animatedRow(this),
-                        )
-                    }
-                }
-
-                if (filteredConnections.isNotEmpty()) {
-                    item(key = "conns_header") {
-                        SectionHeader(
-                            title = stringResource(R.string.activity_tab_connections),
-                            trailing = "${filteredConnections.size}",
-                            modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .padding(top = 8.dp),
-                        )
-                    }
-                    val connSlice = filteredConnections.take(20)
-                    itemsIndexed(connSlice, key = { _, c -> "c_${c.id}" }) { idx, conn ->
-                        SegmentedListItem(
-                            index = idx,
-                            count = connSlice.size,
-                            headline = {
-                                Text(
-                                    text = conn.domain.ifBlank { conn.remoteIp },
-                                    style = MonoCodeStyle,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            supportingContent = {
-                                Text("${conn.protocol} • ${conn.remoteIp}:${conn.remotePort} • ${formatTimestamp(conn.timestamp)}")
-                            },
-                            trailingContent = {
-                                SmallBadge(
-                                    text = if (conn.blocked) "BLOCK" else "ALLOW",
-                                    containerColor = if (conn.blocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = if (conn.blocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
                             },
                             modifier = Modifier
                                 .widthIn(max = 720.dp)
@@ -511,7 +560,7 @@ fun AppDetailScreen(
                                 )
                             },
                             supportingContent = {
-                                Text("${flow.protocol} • ${formatTimestamp(flow.timestamp)} • ${flow.durationMs}ms")
+                                Text("${flow.protocol} • ${formatTimestamp(flow.timestamp)} • ↑${formatBytes(flow.bytesSent)} ↓${formatBytes(flow.bytesReceived)}")
                             },
                             trailingContent = {
                                 Text(
@@ -521,7 +570,7 @@ fun AppDetailScreen(
                                     color = if (flow.isPinnedError || flow.statusCode >= 400) {
                                         MaterialTheme.colorScheme.error
                                     } else {
-                                        MaterialTheme.colorScheme.secondary
+                                        MaterialTheme.colorScheme.primary
                                     },
                                 )
                             },
@@ -532,6 +581,153 @@ fun AppDetailScreen(
                     }
                 }
             }
+
+            FloatingActionToolbar(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 18.dp),
+            ) {
+                if (policy.blockNetwork) {
+                    Button(
+                        onClick = { viewModel.toggleAppNetworkBlock(uid, policy.packageName) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("toolbar_block_app"),
+                    ) {
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_unblock_app))
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = { viewModel.toggleAppNetworkBlock(uid, policy.packageName) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("toolbar_block_app"),
+                    ) {
+                        Icon(Icons.Outlined.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_block_app))
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (!policy.inspectHttps && !state.hasSeenGuide(FeatureGuideId.DEEP_CAPTURE)) {
+                            showDeepCaptureGuide = true
+                        } else {
+                            viewModel.toggleAppHttpsInspect(uid, policy.packageName)
+                        }
+                    },
+                    colors = if (policy.inspectHttps) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("toolbar_deep_capture"),
+                ) {
+                    Icon(Icons.Outlined.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (policy.inspectHttps) stringResource(R.string.action_stop_deep)
+                        else stringResource(R.string.action_deep_capture)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showDeepCaptureGuide) {
+        FeatureGuideSheet(
+            guideId = FeatureGuideId.DEEP_CAPTURE,
+            statusNote = if (state.isCaTrusted) {
+                stringResource(R.string.guide_deep_ca_ready_note)
+            } else {
+                stringResource(R.string.guide_deep_ca_missing_note)
+            },
+            isWarningNote = !state.isCaTrusted,
+            secondaryActionLabel = if (!state.isCaTrusted) stringResource(R.string.guide_open_setup_now) else null,
+            onSecondaryAction = if (!state.isCaTrusted) {
+                {
+                    showDeepCaptureGuide = false
+                    viewModel.markGuideSeen(FeatureGuideId.DEEP_CAPTURE)
+                    onOpenSetup()
+                }
+            } else null,
+            onConfirm = {
+                showDeepCaptureGuide = false
+                viewModel.markGuideSeen(FeatureGuideId.DEEP_CAPTURE)
+                if (!policy.inspectHttps) {
+                    viewModel.toggleAppHttpsInspect(uid, policy.packageName)
+                }
+            },
+            onDismiss = { showDeepCaptureGuide = false },
+        )
+    }
+
+    if (showPinningDialog) {
+        PinningBypassWarningDialog(
+            appName = appInfo?.appName ?: policy.packageName,
+            onConfirm = {
+                showPinningDialog = false
+                viewModel.updateAppPolicy(
+                    uid = uid,
+                    packageName = policy.packageName,
+                    inspectHttps = policy.inspectHttps,
+                    dropQuic = policy.dropQuic,
+                    blockNetwork = policy.blockNetwork,
+                    bypassPinningHint = true,
+                )
+            },
+            onDismiss = { showPinningDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun ConnectedStatBlock(
+    label: String,
+    value: String,
+    valueColor: Color,
+    shape: RoundedCornerShape,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = value,
+                style = TabularStatStyle,
+                color = valueColor,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

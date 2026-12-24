@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -28,21 +29,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.daemon.DaemonEvent
 import com.example.data.local.TrafficFlowEntity
-import com.example.ui.common.encodeHeadersMap
-import com.example.ui.common.parseHeadersMap
+import com.example.ui.common.encodeHeadersList
+import com.example.ui.common.parseHeadersList
 import com.example.ui.common.prettyPrintBody
 import com.example.ui.theme.MonoCodeStyle
-import com.example.ui.viewmodel.BigEyeViewModel
+import com.example.ui.viewmodel.ReplayResultState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RequestComposerSheet(
     initialFlow: TrafficFlowEntity,
-    viewModel: BigEyeViewModel,
+    replayState: ReplayResultState,
+    onSendReplay: (method: String, url: String, headersText: String, body: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val portPart = if ((initialFlow.scheme == "https" && initialFlow.port == 443) ||
@@ -50,10 +51,9 @@ fun RequestComposerSheet(
     ) "" else ":${initialFlow.port}"
     val initialUrl = "${initialFlow.scheme}://${initialFlow.host}$portPart${initialFlow.path}"
     val initialHeaders = remember(initialFlow.requestHeadersJson) {
-        parseHeadersMap(initialFlow.requestHeadersJson)
-            .filterKeys { !it.startsWith(":") && !it.equals("Content-Length", true) }
-            .entries
-            .joinToString("\n") { "${it.key}: ${it.value}" }
+        parseHeadersList(initialFlow.requestHeadersJson)
+            .filter { !it.first.startsWith(":") && !it.first.equals("Content-Length", true) }
+            .joinToString("\n") { "${it.first}: ${it.second}" }
     }
 
     var method by remember { mutableStateOf(initialFlow.method) }
@@ -61,7 +61,6 @@ fun RequestComposerSheet(
     var headersText by remember { mutableStateOf(initialHeaders) }
     var body by remember { mutableStateOf(initialFlow.requestBody) }
 
-    val replayState by viewModel.replayResult.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -88,14 +87,14 @@ fun RequestComposerSheet(
                 OutlinedTextField(
                     value = method,
                     onValueChange = { method = it },
-                    label = { Text("Method") },
+                    label = { Text(stringResource(R.string.composer_field_method)) },
                     singleLine = true,
                     modifier = Modifier.weight(0.32f),
                 )
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("URL") },
+                    label = { Text(stringResource(R.string.composer_field_url)) },
                     singleLine = true,
                     modifier = Modifier.weight(0.68f),
                 )
@@ -104,7 +103,7 @@ fun RequestComposerSheet(
             OutlinedTextField(
                 value = headersText,
                 onValueChange = { headersText = it },
-                label = { Text("Headers (Key: Value per line)") },
+                label = { Text(stringResource(R.string.composer_field_headers)) },
                 minLines = 3,
                 maxLines = 6,
                 textStyle = MonoCodeStyle,
@@ -114,7 +113,7 @@ fun RequestComposerSheet(
             OutlinedTextField(
                 value = body,
                 onValueChange = { body = it },
-                label = { Text("Request Body") },
+                label = { Text(stringResource(R.string.composer_field_body)) },
                 minLines = 3,
                 maxLines = 6,
                 textStyle = MonoCodeStyle,
@@ -122,10 +121,11 @@ fun RequestComposerSheet(
             )
 
             Button(
-                onClick = { viewModel.replayRequest(method, url, headersText, body) },
+                onClick = { onSendReplay(method, url, headersText, body) },
                 enabled = !replayState.isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .testTag("composer_send_button"),
             ) {
                 Text(
@@ -161,7 +161,7 @@ fun RequestComposerSheet(
                             Text(
                                 text = "HTTP ${replayState.statusCode} • ${replayState.durationMs}ms",
                                 style = MonoCodeStyle,
-                                color = MaterialTheme.colorScheme.secondary,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
@@ -190,7 +190,7 @@ fun BreakpointInterceptSheet(
 ) {
     val isRequest = breakpoint.phase == "REQUEST"
     val initialHeaders = remember(breakpoint.interceptId) {
-        parseHeadersMap(breakpoint.headersJson).entries.joinToString("\n") { "${it.key}: ${it.value}" }
+        parseHeadersList(breakpoint.headersJson).joinToString("\n") { "${it.first}: ${it.second}" }
     }
     var method by remember(breakpoint.interceptId) { mutableStateOf(breakpoint.method) }
     var path by remember(breakpoint.interceptId) { mutableStateOf(breakpoint.path) }
@@ -236,14 +236,14 @@ fun BreakpointInterceptSheet(
                     OutlinedTextField(
                         value = method,
                         onValueChange = { method = it },
-                        label = { Text("Method") },
+                        label = { Text(stringResource(R.string.composer_field_method)) },
                         singleLine = true,
                         modifier = Modifier.weight(0.32f),
                     )
                     OutlinedTextField(
                         value = path,
                         onValueChange = { path = it },
-                        label = { Text("Path") },
+                        label = { Text(stringResource(R.string.breakpoint_field_path)) },
                         singleLine = true,
                         modifier = Modifier.weight(0.68f),
                     )
@@ -252,7 +252,7 @@ fun BreakpointInterceptSheet(
                 OutlinedTextField(
                     value = statusText,
                     onValueChange = { statusText = it },
-                    label = { Text("Status Code") },
+                    label = { Text(stringResource(R.string.breakpoint_field_status)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -261,7 +261,7 @@ fun BreakpointInterceptSheet(
             OutlinedTextField(
                 value = headersText,
                 onValueChange = { headersText = it },
-                label = { Text("Headers") },
+                label = { Text(stringResource(R.string.breakpoint_field_headers)) },
                 minLines = 3,
                 maxLines = 5,
                 textStyle = MonoCodeStyle,
@@ -271,7 +271,7 @@ fun BreakpointInterceptSheet(
             OutlinedTextField(
                 value = body,
                 onValueChange = { body = it },
-                label = { Text("Body") },
+                label = { Text(stringResource(R.string.breakpoint_field_body)) },
                 minLines = 3,
                 maxLines = 6,
                 textStyle = MonoCodeStyle,
@@ -289,29 +289,30 @@ fun BreakpointInterceptSheet(
                     ),
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .testTag("breakpoint_drop_button"),
                 ) {
                     Text(stringResource(R.string.breakpoint_drop))
                 }
                 Button(
                     onClick = {
-                        val map = LinkedHashMap<String, String>()
-                        for (line in headersText.lines()) {
+                        // Preserve multi-value headers (e.g., multiple Set-Cookie entries)
+                        val pairs = headersText.lines().mapNotNull { line ->
                             val idx = line.indexOf(':')
-                            if (idx > 0) {
-                                map[line.substring(0, idx).trim()] = line.substring(idx + 1).trim()
-                            }
+                            if (idx > 0) line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+                            else null
                         }
                         onContinue(
                             method,
                             path,
                             statusText.toIntOrNull() ?: 200,
-                            encodeHeadersMap(map),
+                            encodeHeadersList(pairs),
                             body,
                         )
                     },
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .testTag("breakpoint_continue_button"),
                 ) {
                     Text(stringResource(R.string.breakpoint_continue))

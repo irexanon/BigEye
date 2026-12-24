@@ -1,8 +1,10 @@
 package com.example.xposed
 
+import android.net.Uri
 import android.os.Process
 import android.util.Log
 import android.webkit.SslErrorHandler
+import com.example.daemon.DynamicCertManager
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
@@ -12,6 +14,7 @@ import java.io.File
 import java.lang.reflect.Method
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.concurrent.atomic.AtomicBoolean
@@ -21,10 +24,14 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 /**
- * Bundled LSPosed module (libxposed API 102) providing:
- * 1. Safe in-memory per-app Root CA trust (without touching /system or Conscrypt APEX mounts)
- *    by reading BigEye's exact CA PEM from RemotePreferences and verifying leaf chains against it.
- * 2. Optional per-app SSL pinning bypass controlled by `bypassPinningHint` and protected by StartGuard.
+ * Bundled LSPosed module (libxposed API 102) with strict safety invariants:
+ * 1. In-memory per-app trust for BigEye's locally generated Root CA ONLY — never accepts
+ *    arbitrary or invalid certificates.
+ * 2. Certificate pinning bypass is OFF by default and enabled strictly per-package after an
+ *    explicit warning dialog in BigEye. Even when enabled, connections still require either
+ *    system trust or a cryptographically valid leaf chain signed by BigEye's CA.
+ * 3. WebView SSL error hook ONLY proceeds when the leaf certificate cryptographically chains
+ *    to BigEye's CA and matches the requested host.
  */
 class BigEyeXposedModule : XposedModule() {
 
@@ -32,13 +39,16 @@ class BigEyeXposedModule : XposedModule() {
 
     override fun onPackageReady(param: PackageReadyParam) {
         val pkg = param.applicationInfo.packageName
-        if (pkg == "com.aistudio.bigeye.kqzmrx" || Process.myUid() == Process.SYSTEM_UID) return
+        if (pkg.startsWith("com.aistudio.bigeye") || Process.myUid() == Process.SYSTEM_UID) return
         if (!installed.compareAndSet(false, true)) return
 
         val prefs = runCatching { getRemotePreferences(XposedScopeMonitor.PREFS_GROUP) }.getOrNull()
+        // SAFETY: Pinning bypass is strictly OFF by default.
         val bypassPinning = runCatching {
-            prefs?.getBoolean("${XposedScopeMonitor.KEY_PREFIX}$pkg", true) ?: true
-        }.getOrDefault(true)
+            prefs?.getBoolean("${XposedScopeMonitor.KEY_PREFIX}$pkg", DEFAULT_BYPASS_PINNING)
+                ?: DEFAULT_BYPASS_PINNING
+        }.getOrDefault(DEFAULT_BYPASS_PINNING)
+
         val bigeyeCa = runCatching {
             val pem = prefs?.getString(XposedScopeMonitor.KEY_CA_PEM, null)
             if (!pem.isNullOrBlank()) {
@@ -49,8 +59,8 @@ class BigEyeXposedModule : XposedModule() {
             }
         }.getOrNull()
 
-        if (!bypassPinning && bigeyeCa == null) {
-            log(Log.INFO, TAG, "BigEye CA not synced and pinning bypass disabled for $pkg")
+        if (bigeyeCa == null) {
+            log(Log.INFO, TAG, "BigEye CA not synced; skipping TLS hooks in $pkg")
             return
         }
 
@@ -62,23 +72,24 @@ class BigEyeXposedModule : XposedModule() {
 
         val cl = param.classLoader
         var hookCount = 0
-        hookCount += hookConscryptTrustManager(cl, bigeyeCa, bypassPinning)
-        hookCount += hookSslContextInit(cl, bigeyeCa, bypassPinning)
+        hookCount += hookConscryptTrustManager(cl, bigeyeCa)
+        hookCount += hookSslContextInit(cl, bigeyeCa)
         if (bypassPinning) {
+            // Only disable app-level pinners (OkHttp CertificatePinner) when explicitly opted in;
+            // chain validation still requires system trust or BigEye's CA.
             hookCount += hookOkHttpCertificatePinner(cl)
         }
-        hookCount += hookWebViewClientSslError(cl, bigeyeCa, bypassPinning)
+        hookCount += hookWebViewClientSslError(cl, bigeyeCa)
         log(
             Log.INFO,
             TAG,
-            "BigEye LSPosed TLS ready in $pkg ($hookCount hooks, caLoaded=${bigeyeCa != null}, bypassPinning=$bypassPinning)",
+            "BigEye LSPosed TLS ready in $pkg ($hookCount hooks, caLoaded=true, bypassPinning=$bypassPinning)",
         )
     }
 
     private fun hookConscryptTrustManager(
         cl: ClassLoader,
-        bigeyeCa: X509Certificate?,
-        bypassPinning: Boolean,
+        bigeyeCa: X509Certificate,
     ): Int {
         var count = 0
         val cls = runCatching { Class.forName("com.android.org.conscrypt.TrustManagerImpl", false, cl) }.getOrNull()
@@ -88,11 +99,11 @@ class BigEyeXposedModule : XposedModule() {
         for (method in methods) {
             if (method.name == "checkTrustedRecursive") {
                 hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(CheckTrustedRecursiveHooker(bigeyeCa, bypassPinning))
+                    .intercept(CheckTrustedRecursiveHooker(bigeyeCa))
                 count++
             } else if (method.name == "verifyChain") {
                 hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(VerifyChainHooker(bigeyeCa, bypassPinning))
+                    .intercept(VerifyChainHooker(bigeyeCa))
                 count++
             }
         }
@@ -101,15 +112,14 @@ class BigEyeXposedModule : XposedModule() {
 
     private fun hookSslContextInit(
         cl: ClassLoader,
-        bigeyeCa: X509Certificate?,
-        bypassPinning: Boolean,
+        bigeyeCa: X509Certificate,
     ): Int {
         var count = 0
         val cls = runCatching { Class.forName("javax.net.ssl.SSLContext", false, cl) }.getOrNull() ?: return 0
         for (method in cls.declaredMethods) {
             if (method.name == "init" && method.parameterTypes.size == 3) {
                 hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(SslContextInitHooker(bigeyeCa, bypassPinning))
+                    .intercept(SslContextInitHooker(bigeyeCa))
                 count++
             }
         }
@@ -134,15 +144,14 @@ class BigEyeXposedModule : XposedModule() {
 
     private fun hookWebViewClientSslError(
         cl: ClassLoader,
-        bigeyeCa: X509Certificate?,
-        bypassPinning: Boolean,
+        bigeyeCa: X509Certificate,
     ): Int {
         var count = 0
         val cls = runCatching { Class.forName("android.webkit.WebViewClient", false, cl) }.getOrNull() ?: return 0
         for (method in cls.declaredMethods) {
             if (method.name == "onReceivedSslError" && method.parameterTypes.size == 3) {
                 hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(WebViewSslProceedHooker(bigeyeCa, bypassPinning))
+                    .intercept(WebViewSslProceedHooker(bigeyeCa))
                 count++
             }
         }
@@ -169,34 +178,29 @@ class BigEyeXposedModule : XposedModule() {
     }
 
     private class CheckTrustedRecursiveHooker(
-        private val bigeyeCa: X509Certificate?,
-        private val bypassPinning: Boolean,
+        private val bigeyeCa: X509Certificate,
     ) : XposedInterface.Hooker {
         override fun intercept(chain: XposedInterface.Chain): Any? {
             @Suppress("UNCHECKED_CAST")
             val certs = (chain.args.firstOrNull() as? Array<out X509Certificate>)?.toList().orEmpty()
-            if (isChainSignedByBigEyeCa(certs, bigeyeCa)) {
+            val host = chain.args.getOrNull(3) as? String
+            if (isChainSignedByBigEyeCa(certs, bigeyeCa, host)) {
                 return ArrayList(certs)
             }
-            if (bypassPinning) {
-                return ArrayList<X509Certificate>()
-            }
+            // Fall through to real Android system TrustManager verification. Never blindly accept.
             return chain.proceed()
         }
     }
 
     private class VerifyChainHooker(
-        private val bigeyeCa: X509Certificate?,
-        private val bypassPinning: Boolean,
+        private val bigeyeCa: X509Certificate,
     ) : XposedInterface.Hooker {
         override fun intercept(chain: XposedInterface.Chain): Any? {
             @Suppress("UNCHECKED_CAST")
             val untrusted = chain.args.firstOrNull() as? List<X509Certificate>
-            if (untrusted != null && isChainSignedByBigEyeCa(untrusted, bigeyeCa)) {
+            val host = chain.args.getOrNull(2) as? String
+            if (untrusted != null && isChainSignedByBigEyeCa(untrusted, bigeyeCa, host)) {
                 return untrusted
-            }
-            if (bypassPinning) {
-                return untrusted ?: chain.proceed()
             }
             return chain.proceed()
         }
@@ -207,8 +211,7 @@ class BigEyeXposedModule : XposedModule() {
     }
 
     private class SslContextInitHooker(
-        private val bigeyeCa: XposedCertificateFallback,
-        private val bypassPinning: Boolean,
+        private val bigeyeCa: X509Certificate,
     ) : XposedInterface.Hooker {
         override fun intercept(chain: XposedInterface.Chain): Any? {
             val args = chain.args.toMutableList()
@@ -219,7 +222,7 @@ class BigEyeXposedModule : XposedModule() {
                 val sr = (args[2] as? SecureRandom) ?: SecureRandom()
                 val baseTm = existingTms?.filterIsInstance<X509TrustManager>()?.firstOrNull()
                     ?: defaultSystemTrustManager()
-                val safeTm = BigEyeCompositeTrustManager(baseTm, bigeyeCa, bypassPinning)
+                val safeTm = BigEyeCompositeTrustManager(baseTm, bigeyeCa)
                 return chain.proceed(arrayOf(km, arrayOf<TrustManager>(safeTm), sr))
             }
             return chain.proceed()
@@ -227,8 +230,7 @@ class BigEyeXposedModule : XposedModule() {
     }
 
     private class WebViewSslProceedHooker(
-        private val bigeyeCa: X509Certificate?,
-        private val bypassPinning: Boolean,
+        private val bigeyeCa: X509Certificate,
     ) : XposedInterface.Hooker {
         override fun intercept(chain: XposedInterface.Chain): Any? {
             val handler = chain.args.getOrNull(1) as? SslErrorHandler
@@ -239,20 +241,20 @@ class BigEyeXposedModule : XposedModule() {
                 } else {
                     null
                 }
-                val trustedBigEye = leaf != null && isChainSignedByBigEyeCa(listOf(leaf), bigeyeCa)
-                if (trustedBigEye || bypassPinning) {
+                val host = runCatching { sslError?.url?.let { Uri.parse(it).host } }.getOrNull()
+                if (shouldProceedWebViewSslError(leaf, bigeyeCa, host)) {
                     handler.proceed()
                     return null
                 }
             }
+            // Untrusted or mismatched certificate — let the app's original WebViewClient reject it.
             return chain.proceed()
         }
     }
 
-    private class BigEyeCompositeTrustManager(
+    internal class BigEyeCompositeTrustManager(
         private val systemTm: X509TrustManager?,
         private val bigeyeCa: X509Certificate?,
-        private val bypassPinning: Boolean,
     ) : X509TrustManager {
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             systemTm?.checkClientTrusted(chain, authType)
@@ -260,18 +262,16 @@ class BigEyeXposedModule : XposedModule() {
 
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             val list = chain?.toList().orEmpty()
+            if (list.isEmpty()) {
+                throw CertificateException("Empty server certificate chain")
+            }
+            // Accept if and only if strictly signed by BigEye's CA or trusted by system TrustManager.
             if (isChainSignedByBigEyeCa(list, bigeyeCa)) return
             if (systemTm != null) {
-                try {
-                    systemTm.checkServerTrusted(chain, authType)
-                    return
-                } catch (e: Exception) {
-                    if (!bypassPinning) throw e
-                }
+                systemTm.checkServerTrusted(chain, authType)
+                return
             }
-            if (!bypassPinning) {
-                throw java.security.cert.CertificateException("Untrusted certificate chain")
-            }
+            throw CertificateException("Untrusted certificate chain")
         }
 
         override fun getAcceptedIssuers(): Array<X509Certificate> {
@@ -282,11 +282,19 @@ class BigEyeXposedModule : XposedModule() {
 
     companion object {
         private const val TAG = "BigEyeXposed"
+        const val DEFAULT_BYPASS_PINNING = XposedSecurityPolicy.DEFAULT_BYPASS_PINNING
 
         internal fun isChainSignedByBigEyeCa(
             chain: List<X509Certificate>,
             bigeyeCa: X509Certificate?,
-        ): Boolean = com.example.daemon.DynamicCertManager.isChainSignedByCa(chain, bigeyeCa)
+            expectedHost: String? = null,
+        ): Boolean = XposedSecurityPolicy.isChainSignedByBigEyeCa(chain, bigeyeCa, expectedHost)
+
+        internal fun shouldProceedWebViewSslError(
+            leaf: X509Certificate?,
+            bigeyeCa: X509Certificate?,
+            expectedHost: String?,
+        ): Boolean = XposedSecurityPolicy.shouldProceedWebViewSslError(leaf, bigeyeCa, expectedHost)
 
         private fun defaultSystemTrustManager(): X509TrustManager? {
             return runCatching {
@@ -297,5 +305,3 @@ class BigEyeXposedModule : XposedModule() {
         }
     }
 }
-
-private typealias XposedCertificateFallback = X509Certificate?

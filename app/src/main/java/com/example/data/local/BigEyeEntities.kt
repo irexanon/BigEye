@@ -37,6 +37,14 @@ data class TrafficFlowEntity(
     val isRewritten: Boolean,
     val isWebSocket: Boolean,
     val timestamp: Long,
+    val isEncrypted: Boolean = true,
+    val networkType: String = "UNKNOWN",
+    val screenOn: Boolean = true,
+    val isForeground: Boolean = true,
+    val piiTagsCsv: String = "",
+    val requestBodyFile: String = "",
+    val responseBodyFile: String = "",
+    val remoteIp: String = "",
 )
 
 @Entity(tableName = "app_monitor_stats")
@@ -52,6 +60,9 @@ data class AppMonitorStatsEntity(
     val lastDomain: String,
     val lastActiveAt: Long,
     val isSystem: Boolean,
+    val backgroundTxBytes: Long = 0L,
+    val backgroundRxBytes: Long = 0L,
+    val screenOffTxBytes: Long = 0L,
 )
 
 @Entity(
@@ -67,6 +78,8 @@ data class AppDomainStatsEntity(
     val hitCount: Int,
     val blockedCount: Int = 0,
     val lastSeenAt: Long,
+    val countryCode: String = "",
+    val lastProtocol: String = "",
 )
 
 @Entity(
@@ -83,6 +96,30 @@ data class TrafficBucketEntity(
     val rxBytes: Long = 0L,
     val txBytes: Long = 0L,
     val blockedCount: Int = 0,
+    val screenOffTxBytes: Long = 0L,
+    val screenOffRxBytes: Long = 0L,
+    val backgroundTxBytes: Long = 0L,
+    val backgroundRxBytes: Long = 0L,
+)
+
+@Entity(
+    tableName = "hourly_traffic_buckets",
+    indices = [
+        Index(value = ["uid", "hourStartMs"], unique = true),
+        Index(value = ["hourStartMs"]),
+    ],
+)
+data class HourlyTrafficBucketEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val uid: Int,
+    val hourStartMs: Long,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val blockedCount: Int = 0,
+    val screenOffTxBytes: Long = 0L,
+    val screenOffRxBytes: Long = 0L,
+    val backgroundTxBytes: Long = 0L,
+    val backgroundRxBytes: Long = 0L,
 )
 
 @Entity(
@@ -118,6 +155,13 @@ data class ConnectionEventEntity(
     val protocol: String,
     val blocked: Boolean,
     val timestamp: Long,
+    val bytesSent: Long = 0L,
+    val bytesReceived: Long = 0L,
+    val networkType: String = "UNKNOWN",
+    val isEncrypted: Boolean = false,
+    val screenOn: Boolean = true,
+    val blockReason: String = "",
+    val countryCode: String = "",
 )
 
 @Entity(tableName = "rewrite_rules")
@@ -140,6 +184,27 @@ data class AppInspectionPolicyEntity(
     val inspectHttps: Boolean = false,
     val dropQuic: Boolean = true,
     val blockNetwork: Boolean = false,
-    val bypassPinningHint: Boolean = true,
+    // Safety default: pinning bypass is strictly OFF until user confirms warning dialog
+    val bypassPinningHint: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "security_alerts",
+    indices = [
+        Index(value = ["timestamp"]),
+        Index(value = ["dismissed"]),
+    ],
+)
+data class SecurityAlertEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val uid: Int,
+    val appName: String,
+    val alertType: String,
+    val title: String,
+    val detail: String,
+    val domain: String = "",
+    val bytesCount: Long = 0L,
+    val dismissed: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis(),
 )

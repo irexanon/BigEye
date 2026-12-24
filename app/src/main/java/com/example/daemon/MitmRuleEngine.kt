@@ -2,9 +2,12 @@ package com.example.daemon
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -17,11 +20,24 @@ data class MutableHttpMessage(
     var port: Int,
     var path: String,
     var statusCode: Int,
-    val headers: LinkedHashMap<String, String>,
+    val headers: MutableList<HttpHeaderEntry>,
     var body: String,
     var isRewritten: Boolean = false,
+    var bodyRewritten: Boolean = false,
     var blocked: Boolean = false,
-)
+) {
+    fun firstHeader(name: String): String? =
+        headers.firstOrNull { it.name.equals(name, ignoreCase = true) }?.value
+
+    fun setHeader(name: String, value: String) {
+        headers.removeAll { it.name.equals(name, ignoreCase = true) }
+        headers.add(HttpHeaderEntry(name, value))
+    }
+
+    fun removeHeader(name: String) {
+        headers.removeAll { it.name.equals(name, ignoreCase = true) }
+    }
+}
 
 class MitmRuleEngine(
     private val json: Json,
@@ -53,16 +69,16 @@ class MitmRuleEngine(
                 "MIRROR_HOST" -> {
                     if (rule.targetValue.isNotBlank()) {
                         msg.host = rule.targetValue.trim()
-                        msg.headers["Host"] = msg.host
+                        msg.setHeader("Host", msg.host)
                         msg.isRewritten = true
                     }
                 }
                 "REWRITE_REQ_HEADER" -> {
                     if (rule.matchKey.isNotBlank()) {
                         if (rule.targetValue.isEmpty()) {
-                            msg.headers.remove(rule.matchKey)
+                            msg.removeHeader(rule.matchKey)
                         } else {
-                            msg.headers[rule.matchKey] = rule.targetValue
+                            msg.setHeader(rule.matchKey, rule.targetValue)
                         }
                         msg.isRewritten = true
                     }
@@ -73,7 +89,9 @@ class MitmRuleEngine(
                     } else {
                         msg.body.replace(rule.matchKey, rule.targetValue)
                     }
+                    msg.removeHeader("Content-Encoding")
                     msg.isRewritten = true
+                    msg.bodyRewritten = true
                 }
                 "BREAKPOINT" -> {
                     if (rule.matchKey.isBlank() || rule.matchKey.equals("REQUEST", ignoreCase = true) ||
@@ -116,9 +134,13 @@ class MitmRuleEngine(
                 val editedHeaders = decodeHeaders(resolution.headersJson)
                 if (editedHeaders.isNotEmpty()) {
                     msg.headers.clear()
-                    msg.headers.putAll(editedHeaders)
+                    msg.headers.addAll(editedHeaders)
                 }
-                msg.body = resolution.body
+                if (resolution.body != msg.body) {
+                    msg.body = resolution.body
+                    msg.removeHeader("Content-Encoding")
+                    msg.bodyRewritten = true
+                }
                 msg.isRewritten = true
             }
         }
@@ -133,9 +155,9 @@ class MitmRuleEngine(
                 "REWRITE_RES_HEADER" -> {
                     if (rule.matchKey.isNotBlank()) {
                         if (rule.targetValue.isEmpty()) {
-                            msg.headers.remove(rule.matchKey)
+                            msg.removeHeader(rule.matchKey)
                         } else {
-                            msg.headers[rule.matchKey] = rule.targetValue
+                            msg.setHeader(rule.matchKey, rule.targetValue)
                         }
                         msg.isRewritten = true
                     }
@@ -146,7 +168,10 @@ class MitmRuleEngine(
                     } else {
                         msg.body.replace(rule.matchKey, rule.targetValue)
                     }
+                    // Strip stale Content-Encoding so clients decode our rewritten UTF-8 bytes cleanly
+                    msg.removeHeader("Content-Encoding")
                     msg.isRewritten = true
+                    msg.bodyRewritten = true
                 }
                 "BREAKPOINT" -> {
                     if (rule.matchKey.equals("RESPONSE", ignoreCase = true) ||
@@ -188,26 +213,51 @@ class MitmRuleEngine(
                 val editedHeaders = decodeHeaders(resolution.headersJson)
                 if (editedHeaders.isNotEmpty()) {
                     msg.headers.clear()
-                    msg.headers.putAll(editedHeaders)
+                    msg.headers.addAll(editedHeaders)
                 }
-                msg.body = resolution.body
+                if (resolution.body != msg.body) {
+                    msg.body = resolution.body
+                    msg.removeHeader("Content-Encoding")
+                    msg.bodyRewritten = true
+                }
                 msg.isRewritten = true
             }
         }
         return true
     }
 
-    fun encodeHeaders(headers: Map<String, String>): String {
-        val map = headers.mapValues { JsonPrimitive(it.value) }
-        return json.encodeToString(JsonObject(map))
+    fun encodeHeaders(headers: List<HttpHeaderEntry>): String {
+        val array = JsonArray(
+            headers.map { entry ->
+                buildJsonObject {
+                    put("name", entry.name)
+                    put("value", entry.value)
+                }
+            }
+        )
+        return json.encodeToString(JsonArray.serializer(), array)
     }
 
-    fun decodeHeaders(rawJson: String): LinkedHashMap<String, String> {
-        val out = LinkedHashMap<String, String>()
+    fun decodeHeaders(rawJson: String): MutableList<HttpHeaderEntry> {
+        val out = mutableListOf<HttpHeaderEntry>()
+        if (rawJson.isBlank()) return out
         runCatching {
-            val obj = json.parseToJsonElement(rawJson).jsonObject
-            for ((k, v) in obj) {
-                out[k] = (v as? JsonPrimitive)?.content ?: v.toString()
+            val elem = json.parseToJsonElement(rawJson)
+            when (elem) {
+                is JsonArray -> {
+                    for (item in elem) {
+                        val obj = item.jsonObject
+                        val name = (obj["name"] as? JsonPrimitive)?.content ?: continue
+                        val value = (obj["value"] as? JsonPrimitive)?.content ?: ""
+                        out.add(HttpHeaderEntry(name, value))
+                    }
+                }
+                is JsonObject -> {
+                    for ((k, v) in elem) {
+                        out.add(HttpHeaderEntry(k, (v as? JsonPrimitive)?.content ?: v.toString()))
+                    }
+                }
+                else -> Unit
             }
         }
         return out
@@ -221,7 +271,7 @@ class MitmRuleEngine(
 
     private fun wildcardMatch(pattern: String, value: String): Boolean {
         if (pattern == "*") return true
-        val escaped = Regex.escape(pattern).replace("\\*", ".*")
-        return Regex("^$escaped$", RegexOption.IGNORE_CASE).containsMatchIn(value)
+        val regexPattern = pattern.split("*").joinToString(".*") { Regex.escape(it) }
+        return Regex("^$regexPattern$", RegexOption.IGNORE_CASE).matches(value)
     }
 }

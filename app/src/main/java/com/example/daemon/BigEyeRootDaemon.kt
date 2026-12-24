@@ -1,19 +1,22 @@
 package com.example.daemon
 
+import android.net.LocalServerSocket
+import android.net.LocalSocket
 import android.os.Process
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.Socket
+import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 object BigEyeRootDaemon {
+
+    private const val RING_BUFFER_CAPACITY = 500
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -23,15 +26,30 @@ object BigEyeRootDaemon {
 
     private val running = AtomicBoolean(true)
     private val clients = CopyOnWriteArrayList<ClientSession>()
+    private val eventRingBuffer = ArrayDeque<String>(RING_BUFFER_CAPACITY)
+    private val ringLock = Any()
+
     private var startedAt = System.currentTimeMillis()
-    private var expectedToken = ""
+    private var allowedClientUid: Int = -1
 
     @Volatile
     private var currentConfig = DaemonConfig()
 
+    @Volatile
+    private var tcpdumpProcess: java.lang.Process? = null
+
+    @Volatile
+    private var pcapMode: String = "OFF"
+
+    @Volatile
+    private var lastPcapUidSignature: String = ""
+
+    @Volatile
+    private var nflogSupportedCache: Boolean? = null
+
     @JvmStatic
     fun main(args: Array<String>) {
-        var ipcPort = 18890
+        var socketName = DaemonProtocolVersion.UNIX_SOCKET_NAME
         var proxyPort = 18888
         var dnsPort = 18853
         var certPem = ""
@@ -39,15 +57,15 @@ object BigEyeRootDaemon {
 
         for (arg in args) {
             when {
-                arg.startsWith("--ipc-port=") -> ipcPort = arg.removePrefix("--ipc-port=").toIntOrNull() ?: 18890
-                arg.startsWith("--token=") -> expectedToken = arg.removePrefix("--token=")
+                arg.startsWith("--socket-name=") -> socketName = arg.removePrefix("--socket-name=").ifBlank { DaemonProtocolVersion.UNIX_SOCKET_NAME }
+                arg.startsWith("--client-uid=") -> allowedClientUid = arg.removePrefix("--client-uid=").toIntOrNull() ?: -1
                 arg.startsWith("--proxy-port=") -> proxyPort = arg.removePrefix("--proxy-port=").toIntOrNull() ?: 18888
                 arg.startsWith("--dns-port=") -> dnsPort = arg.removePrefix("--dns-port=").toIntOrNull() ?: 18853
                 arg.startsWith("--ca-cert-file=") -> certPem = runCatching {
-                    java.io.File(arg.removePrefix("--ca-cert-file=")).readText()
+                    File(arg.removePrefix("--ca-cert-file=")).readText()
                 }.getOrDefault("")
                 arg.startsWith("--ca-key-file=") -> keyPem = runCatching {
-                    java.io.File(arg.removePrefix("--ca-key-file=")).readText()
+                    File(arg.removePrefix("--ca-key-file=")).readText()
                 }.getOrDefault("")
             }
         }
@@ -83,6 +101,8 @@ object BigEyeRootDaemon {
                     protocol = "DNS",
                     blocked = blocked,
                     timestamp = now,
+                    blockReason = if (blocked) "Blocked via DNS NXDOMAIN" else "",
+                    isEncrypted = false,
                 )
             )
         }
@@ -106,25 +126,37 @@ object BigEyeRootDaemon {
         mitmServer.start()
         statsCollector.start()
 
-        val serverSocket = ServerSocket(ipcPort, 8, InetAddress.getByName("127.0.0.1"))
-        println("BIGEYE_DAEMON_READY pid=${Process.myPid()} ipc=$ipcPort proxy=$proxyPort dns=$dnsPort")
+        val serverSocket = LocalServerSocket(socketName)
+        println(
+            "BIGEYE_DAEMON_READY pid=${Process.myPid()} proto=${DaemonProtocolVersion.CURRENT} " +
+                "sock=$socketName proxy=$proxyPort dns=$dnsPort ipv6=${mitmServer.ipv6Bound}"
+        )
 
         Thread({
             while (running.get()) {
+                val pcapRunning = tcpdumpProcess?.isAlive == true
+                if (!pcapRunning && (pcapMode == "TCPDUMP_GLOBAL" || pcapMode == "NFLOG_UID")) {
+                    pcapMode = "OFF"
+                }
                 broadcast(
                     DaemonEvent.Heartbeat(
+                        protocolVersion = DaemonProtocolVersion.CURRENT,
                         pid = Process.myPid(),
                         proxyPort = proxyPort,
                         dnsPort = dnsPort,
                         activeConnections = mitmServer.activeConnections.get(),
                         uptimeSec = (System.currentTimeMillis() - startedAt) / 1000L,
-                    )
+                        pcapActive = pcapRunning,
+                        pcapMode = pcapMode,
+                        ipv6Bound = mitmServer.ipv6Bound && dnsRelay.ipv6Bound,
+                    ),
+                    bufferInRing = false,
                 )
                 runCatching { Thread.sleep(2000L) }
             }
         }, "BigEye-Heartbeat").start()
 
-        while (running.get() && !serverSocket.isClosed) {
+        while (running.get()) {
             val socket = runCatching { serverSocket.accept() }.getOrNull() ?: break
             Thread({
                 handleClient(socket, ruleEngine, mitmServer, serverSocket, dnsRelay, statsCollector)
@@ -133,34 +165,54 @@ object BigEyeRootDaemon {
     }
 
     private fun handleClient(
-        socket: Socket,
+        socket: LocalSocket,
         ruleEngine: MitmRuleEngine,
         mitmServer: NettyMitmServer,
-        serverSocket: ServerSocket,
+        serverSocket: LocalServerSocket,
         dnsRelay: DnsRelayServer,
         statsCollector: NetStatsCollector,
     ) {
-        val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
-        val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+        // Verify peer UID using kernel SO_PEERCRED — no secret token on command line
+        val peerUid = runCatching { socket.peerCredentials.uid }.getOrDefault(-1)
+        if (allowedClientUid > 0 && peerUid != allowedClientUid && peerUid != 0) {
+            runCatching { socket.close() }
+            return
+        }
+
+        val reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
+        val writer = BufferedWriter(OutputStreamWriter(socket.outputStream, Charsets.UTF_8))
         val session = ClientSession(socket, writer)
-        var authenticated = expectedToken.isEmpty()
 
         try {
-            if (authenticated) clients.add(session)
+            // Replay missed events buffered while UI was disconnected
+            val backlog: List<String> = synchronized(ringLock) { eventRingBuffer.toList() }
+            for (line in backlog) {
+                if (!session.sendLine(line)) return
+            }
+            clients.add(session)
+
             while (running.get()) {
                 val line = reader.readLine() ?: break
                 val cmd = runCatching { json.decodeFromString<DaemonCommand>(line) }.getOrNull() ?: continue
-                if (!authenticated) {
-                    if (cmd is DaemonCommand.Auth && cmd.token == expectedToken) {
-                        authenticated = true
-                        clients.add(session)
-                    } else {
-                        break
-                    }
-                    continue
-                }
                 when (cmd) {
-                    is DaemonCommand.Auth -> Unit
+                    is DaemonCommand.Hello -> {
+                        // Acknowledge immediately with a fresh heartbeat carrying protocolVersion
+                        session.sendLine(
+                            json.encodeToString<DaemonEvent>(
+                                DaemonEvent.Heartbeat(
+                                    protocolVersion = DaemonProtocolVersion.CURRENT,
+                                    pid = Process.myPid(),
+                                    proxyPort = currentConfig.proxyPort,
+                                    dnsPort = currentConfig.dnsPort,
+                                    activeConnections = mitmServer.activeConnections.get(),
+                                    uptimeSec = (System.currentTimeMillis() - startedAt) / 1000L,
+                                    pcapActive = tcpdumpProcess?.isAlive == true,
+                                    pcapMode = pcapMode,
+                                    ipv6Bound = mitmServer.ipv6Bound,
+                                )
+                            )
+                        )
+                    }
                     is DaemonCommand.UpdateConfig -> {
                         currentConfig = cmd.config
                         ruleEngine.updateRules(cmd.config.rules)
@@ -181,12 +233,19 @@ object BigEyeRootDaemon {
                                 )
                             }
                         }
+                        syncPcapCapture(
+                            enabled = cmd.config.pcapEnabled,
+                            outputPath = cmd.config.pcapOutputPath,
+                            inspectedUids = cmd.config.inspectedUids,
+                            globalCaptureAll = cmd.config.globalCaptureAll,
+                        )
                     }
                     is DaemonCommand.ResolveBreakpoint -> {
                         ruleEngine.resolveBreakpoint(cmd)
                     }
                     is DaemonCommand.Shutdown -> {
                         running.set(false)
+                        stopPcapCapture()
                         statsCollector.stop()
                         dnsRelay.stop()
                         mitmServer.stop()
@@ -201,8 +260,74 @@ object BigEyeRootDaemon {
         }
     }
 
-    private fun broadcast(event: DaemonEvent) {
+    private fun syncPcapCapture(
+        enabled: Boolean,
+        outputPath: String,
+        inspectedUids: Set<Int>,
+        globalCaptureAll: Boolean,
+    ) {
+        if (!enabled || outputPath.isBlank()) {
+            stopPcapCapture()
+            return
+        }
+        val uidSig = if (globalCaptureAll) "ALL" else inspectedUids.sorted().joinToString(",")
+        if (tcpdumpProcess?.isAlive == true && uidSig == lastPcapUidSignature) return
+        if (tcpdumpProcess?.isAlive == true) {
+            runCatching { tcpdumpProcess?.destroy() }
+            tcpdumpProcess = null
+        }
+
+        val tcpdumpBin = listOf("/system/xbin/tcpdump", "/system/bin/tcpdump", "/data/local/tmp/tcpdump")
+            .firstOrNull { File(it).canExecute() }
+        if (tcpdumpBin == null) {
+            pcapMode = "FLOW_PCAPNG"
+            lastPcapUidSignature = uidSig
+            return
+        }
+
+        val useNflog = !globalCaptureAll && inspectedUids.isNotEmpty() && supportsNflog(tcpdumpBin)
+        val iface = if (useNflog) "nflog:100" else "any"
+        runCatching {
+            File(outputPath).parentFile?.mkdirs()
+            tcpdumpProcess = ProcessBuilder(
+                tcpdumpBin, "-i", iface, "-s", "0", "-U", "-w", outputPath,
+            ).redirectErrorStream(true).start()
+            pcapMode = if (useNflog) "NFLOG_UID" else "TCPDUMP_GLOBAL"
+            lastPcapUidSignature = uidSig
+        }.onFailure {
+            pcapMode = "FLOW_PCAPNG"
+        }
+    }
+
+    private fun supportsNflog(tcpdumpBin: String): Boolean {
+        nflogSupportedCache?.let { return it }
+        val supported = runCatching {
+            val proc = ProcessBuilder(tcpdumpBin, "-D").redirectErrorStream(true).start()
+            val out = proc.inputStream.bufferedReader().use { it.readText() }
+            proc.waitFor()
+            out.contains("nflog", ignoreCase = true)
+        }.getOrDefault(false)
+        nflogSupportedCache = supported
+        return supported
+    }
+
+    private fun stopPcapCapture() {
+        runCatching { tcpdumpProcess?.destroy() }
+        tcpdumpProcess = null
+        lastPcapUidSignature = ""
+        pcapMode = "OFF"
+    }
+
+    private fun broadcast(event: DaemonEvent, bufferInRing: Boolean = true) {
         val line = json.encodeToString(event)
+        if (bufferInRing) {
+            synchronized(ringLock) {
+                if (eventRingBuffer.size >= RING_BUFFER_CAPACITY) {
+                    eventRingBuffer.removeFirst()
+                }
+                eventRingBuffer.addLast(line)
+            }
+        }
         for (client in clients) {
             if (!client.sendLine(line)) {
                 clients.remove(client)
@@ -211,7 +336,7 @@ object BigEyeRootDaemon {
     }
 
     private class ClientSession(
-        private val socket: Socket,
+        private val socket: LocalSocket,
         private val writer: BufferedWriter,
     ) {
         @Synchronized

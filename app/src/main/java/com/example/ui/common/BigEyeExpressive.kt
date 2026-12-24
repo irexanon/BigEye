@@ -1,5 +1,6 @@
 package com.example.ui.common
 
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -23,40 +24,48 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -68,6 +77,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -88,17 +98,22 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -107,6 +122,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.capture.ExportFormat
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -133,26 +149,53 @@ object BigEyeMotion {
     )
 }
 
+@Composable
+fun rememberAnimationsEnabled(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        }.getOrDefault(true)
+    }
+}
+
 enum class ExpressiveShapeKind {
     COOKIE_9,
     CLOVER_4,
     GEM,
     COOKIE_4,
+    LEAF,
 }
 
 val SegmentedGap: Dp = 2.dp
 
-fun expressivePolygonShape(kind: ExpressiveShapeKind): Shape = GenericShape { size, _ ->
-    val w = size.width
-    val h = size.height
-    val cx = w / 2f
-    val cy = h / 2f
-    val r = minOf(w, h) / 2f
-    when (kind) {
-        ExpressiveShapeKind.COOKIE_9 -> buildScallopedPath(this, cx, cy, r, lobes = 9, depth = 0.13f)
-        ExpressiveShapeKind.COOKIE_4 -> buildScallopedPath(this, cx, cy, r, lobes = 4, depth = 0.15f)
-        ExpressiveShapeKind.CLOVER_4 -> buildScallopedPath(this, cx, cy, r, lobes = 4, depth = 0.24f)
-        ExpressiveShapeKind.GEM -> buildScallopedPath(this, cx, cy, r, lobes = 6, depth = 0.08f)
+val AlertContainerShape: Shape = RoundedCornerShape(
+    topStart = 32.dp,
+    topEnd = 12.dp,
+    bottomEnd = 32.dp,
+    bottomStart = 32.dp,
+)
+
+fun expressivePolygonShape(kind: ExpressiveShapeKind): Shape = when (kind) {
+    ExpressiveShapeKind.LEAF -> RoundedCornerShape(
+        topStart = 20.dp,
+        topEnd = 6.dp,
+        bottomEnd = 20.dp,
+        bottomStart = 6.dp,
+    )
+    else -> GenericShape { size, _ ->
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val r = minOf(w, h) / 2f
+        when (kind) {
+            ExpressiveShapeKind.COOKIE_9 -> buildScallopedPath(this, cx, cy, r, lobes = 9, depth = 0.13f)
+            ExpressiveShapeKind.COOKIE_4 -> buildScallopedPath(this, cx, cy, r, lobes = 4, depth = 0.15f)
+            ExpressiveShapeKind.CLOVER_4 -> buildScallopedPath(this, cx, cy, r, lobes = 4, depth = 0.24f)
+            ExpressiveShapeKind.GEM -> buildScallopedPath(this, cx, cy, r, lobes = 6, depth = 0.08f)
+            ExpressiveShapeKind.LEAF -> Unit
+        }
     }
 }
 
@@ -205,16 +248,21 @@ fun ShapedIcon(
 
 @Composable
 fun BigEyeLoadingIndicator(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "loadingSpin")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "spin",
-    )
+    val animEnabled = rememberAnimationsEnabled()
+    val angle = if (animEnabled) {
+        val transition = rememberInfiniteTransition(label = "loadingSpin")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "spin",
+        ).value
+    } else {
+        0f
+    }
     val shape = remember { expressivePolygonShape(ExpressiveShapeKind.COOKIE_9) }
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Box(
@@ -225,6 +273,356 @@ fun BigEyeLoadingIndicator(modifier: Modifier = Modifier) {
                 .background(MaterialTheme.colorScheme.primaryContainer),
         )
     }
+}
+
+/**
+ * Connected button group with 24dp outer pill ends and 4dp inner joints (2dp gap).
+ * Every button preserves >= 48dp minimum touch target height.
+ */
+@Composable
+fun <T> ConnectedButtonGroup(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "connected_btn",
+) {
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        options.forEachIndexed { idx, (value, label) ->
+            val isSelected = value == selected
+            val shape = RoundedCornerShape(
+                topStart = if (idx == 0) 24.dp else 4.dp,
+                bottomStart = if (idx == 0) 24.dp else 4.dp,
+                topEnd = if (idx == options.lastIndex) 24.dp else 4.dp,
+                bottomEnd = if (idx == options.lastIndex) 24.dp else 4.dp,
+            )
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect(value)
+                },
+                shape = shape,
+                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("${testTagPrefix}_$idx"),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Split export button: primary action exports PCAPNG, trailing chevron opens HAR / CSV dropdown.
+ * Both segments enforce >= 48dp touch targets.
+ */
+@Composable
+fun SplitExportButton(
+    onSelectFormat: (ExportFormat) -> Unit,
+    modifier: Modifier = Modifier,
+    primaryLabel: String = stringResource(R.string.action_export_pcapng),
+    testTag: String = "split_export_button",
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = { onSelectFormat(ExportFormat.PCAPNG) },
+                shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 4.dp, bottomEnd = 4.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(testTag),
+            ) {
+                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(primaryLabel, maxLines = 1)
+            }
+            Button(
+                onClick = { expanded = true },
+                shape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 24.dp, bottomEnd = 24.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
+                    .testTag("${testTag}_menu"),
+            ) {
+                Icon(
+                    Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = stringResource(R.string.cd_export_formats),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.export_format_pcapng)) },
+                onClick = {
+                    expanded = false
+                    onSelectFormat(ExportFormat.PCAPNG)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.export_format_har)) },
+                onClick = {
+                    expanded = false
+                    onSelectFormat(ExportFormat.HAR)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.export_format_csv)) },
+                onClick = {
+                    expanded = false
+                    onSelectFormat(ExportFormat.CSV)
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Wavy progress bar showing Sent (tertiary amber) vs Received (primary emerald).
+ * Animates gently ONLY while actively capturing and system animations are enabled.
+ */
+@Composable
+fun WavyCaptureBar(
+    sentBytes: Long,
+    receivedBytes: Long,
+    isCapturing: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val animEnabled = rememberAnimationsEnabled()
+    val phase = if (isCapturing && animEnabled) {
+        val transition = rememberInfiniteTransition(label = "captureWave")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "wavePhase",
+        ).value
+    } else {
+        0f
+    }
+
+    val total = (sentBytes + receivedBytes).coerceAtLeast(1L)
+    val sentFraction = if (sentBytes + receivedBytes == 0L) 0.5f
+    else (sentBytes.toFloat() / total.toFloat()).coerceIn(0.06f, 0.94f)
+    val sentColor = MaterialTheme.colorScheme.tertiary
+    val recvColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val desc = stringResource(
+        R.string.cd_sent_received_bar,
+        formatBytes(sentBytes),
+        formatBytes(receivedBytes),
+    )
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(14.dp)
+            .semantics { contentDescription = desc },
+    ) {
+        val midY = size.height / 2f
+        val strokeW = 5.dp.toPx()
+        val amp = if (isCapturing && animEnabled) 2.2.dp.toPx() else 0f
+        val splitX = size.width * sentFraction
+
+        if (sentBytes + receivedBytes == 0L && !isCapturing) {
+            drawLine(
+                color = trackColor,
+                start = Offset(strokeW / 2f, midY),
+                end = Offset(size.width - strokeW / 2f, midY),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round,
+            )
+            return@Canvas
+        }
+
+        fun buildWavePath(startX: Float, endX: Float): Path {
+            val path = Path()
+            val span = (endX - startX).coerceAtLeast(1f)
+            val steps = (span / 6f).toInt().coerceIn(8, 80)
+            for (i in 0..steps) {
+                val x = startX + span * (i.toFloat() / steps.toFloat())
+                val y = midY + amp * sin((x / 24f) + phase)
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            return path
+        }
+
+        val gap = 6.dp.toPx()
+        val leftEnd = (splitX - gap / 2f).coerceAtLeast(strokeW)
+        val rightStart = (splitX + gap / 2f).coerceAtMost(size.width - strokeW)
+
+        drawPath(
+            path = buildWavePath(strokeW / 2f, leftEnd),
+            color = sentColor,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+        )
+        drawPath(
+            path = buildWavePath(rightStart, size.width - strokeW / 2f),
+            color = recvColor,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+        )
+    }
+}
+
+/**
+ * Large morphing FAB whose corner radius transitions smoothly between circle (28dp) and squircle (16dp).
+ */
+@Composable
+fun MorphingCaptureFab(
+    isPausedOrStopped: Boolean,
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = if (isPausedOrStopped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiaryContainer,
+    contentColor: Color = if (isPausedOrStopped) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onTertiaryContainer,
+) {
+    val corner by animateDpAsState(
+        targetValue = if (isPausedOrStopped) 28.dp else 16.dp,
+        animationSpec = BigEyeMotion.spatialSpec(),
+        label = "fabMorphCorner",
+    )
+    FloatingActionButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(corner),
+        containerColor = containerColor,
+        contentColor = contentColor,
+        modifier = modifier.size(64.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(28.dp),
+        )
+    }
+}
+
+/**
+ * Floating bottom toolbar for primary contextual actions on App detail (Block, Deep capture).
+ */
+@Composable
+fun FloatingActionToolbar(
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
+}
+
+@Composable
+fun SensitiveExportWarningDialog(
+    format: ExportFormat,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            ShapedIcon(
+                icon = Icons.Outlined.WarningAmber,
+                shapeKind = ExpressiveShapeKind.COOKIE_9,
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        },
+        title = { Text(stringResource(R.string.export_warning_title, format.label)) },
+        text = { Text(stringResource(R.string.export_warning_body)) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier.testTag("confirm_export_button"),
+            ) {
+                Text(stringResource(R.string.action_export_anyway))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+fun PinningBypassWarningDialog(
+    appName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            ShapedIcon(
+                icon = Icons.Outlined.WarningAmber,
+                shapeKind = ExpressiveShapeKind.COOKIE_9,
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        },
+        title = { Text(stringResource(R.string.pinning_warning_title)) },
+        text = { Text(stringResource(R.string.pinning_warning_body, appName)) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                modifier = Modifier.testTag("confirm_pinning_bypass"),
+            ) {
+                Text(stringResource(R.string.action_enable_bypass))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
 }
 
 @Composable
@@ -294,7 +692,7 @@ fun BigEyeSearchBar(
 
 @Composable
 fun animatedSegmentShape(index: Int, count: Int, isExpanded: Boolean = false): Shape {
-    val outer = 18.dp
+    val outer = 24.dp
     val inner = 4.dp
     val topRadius by animateDpAsState(
         targetValue = if (index == 0 || isExpanded) outer else inner,
@@ -344,7 +742,7 @@ fun SegmentedListItem(
     Surface(
         modifier = itemMod,
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceBright,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         ListItem(
             headlineContent = headline,
@@ -356,9 +754,6 @@ fun SegmentedListItem(
     }
 }
 
-/**
- * Anchors a DropdownMenu near the user's finger position (Blocker-style TouchPointHolder).
- */
 @Composable
 fun TouchPointMenuBox(
     menuContent: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit,
@@ -432,7 +827,7 @@ fun SegmentedSwitchRow(
                 },
             ),
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceBright,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         ListItem(
             headlineContent = { Text(title) },
@@ -460,10 +855,6 @@ fun SegmentedSwitchRow(
     }
 }
 
-/**
- * BigBrother-style single compact top search bar with status bar inset, live search field,
- * optional contextual actions, and Settings icon with status badge.
- */
 @Composable
 fun BigEyeTopSearchHeader(
     query: String,
@@ -478,14 +869,14 @@ fun BigEyeTopSearchHeader(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
@@ -554,8 +945,8 @@ fun BigEyeFlexibleTopBar(
     scrollBehavior: TopAppBarScrollBehavior? = null,
 ) {
     val barColors = TopAppBarDefaults.topAppBarColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.background,
+        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     )
     if (compact) {
         TopAppBar(
@@ -779,7 +1170,7 @@ fun ExpressiveActivityChart(
     selectedIndex: Int?,
     onSelectIndex: (Int?) -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = 92.dp,
+    height: Dp = 96.dp,
 ) {
     val colors = MaterialTheme.colorScheme
     val rxColor = colors.primary
@@ -799,12 +1190,29 @@ fun ExpressiveActivityChart(
         buckets.maxOfOrNull { it.sentBytes + it.receivedBytes }?.coerceAtLeast(1L) ?: 1L
     }
     val hasAnyBlocked = remember(buckets) { buckets.any { it.blockedCount > 0 } }
+    val peakBucket = remember(buckets) {
+        buckets.maxByOrNull { it.sentBytes + it.receivedBytes }
+    }
+    val totalSent = remember(buckets) { buckets.sumOf { it.sentBytes } }
+    val totalRecv = remember(buckets) { buckets.sumOf { it.receivedBytes } }
+    val chartSummary = if (peakBucket != null && (peakBucket.sentBytes + peakBucket.receivedBytes) > 0L) {
+        stringResource(
+            R.string.cd_chart_summary,
+            formatBytes(totalSent),
+            formatBytes(totalRecv),
+            peakBucket.label,
+            formatBytes(peakBucket.sentBytes + peakBucket.receivedBytes),
+        )
+    } else {
+        stringResource(R.string.cd_chart_empty)
+    }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(height)
+                .semantics { contentDescription = chartSummary }
                 .pointerInput(buckets, selectedIndex) {
                     detectTapGestures { offset ->
                         if (buckets.isEmpty()) return@detectTapGestures
@@ -847,8 +1255,8 @@ fun ExpressiveActivityChart(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            ChartLegendDot(color = rxColor, label = stringResource(R.string.label_downloaded))
             ChartLegendDot(color = txColor, label = stringResource(R.string.label_uploaded))
+            ChartLegendDot(color = rxColor, label = stringResource(R.string.label_downloaded))
             if (hasAnyBlocked) {
                 ChartLegendDot(color = blockedColor, label = stringResource(R.string.label_blocked))
             }
@@ -869,8 +1277,8 @@ private fun DrawScope.drawStackedBars(
 ) {
     if (buckets.isEmpty()) return
     val gap = 4.dp.toPx()
-    val barWidth = ((size.width - gap * (buckets.size - 1)) / buckets.size).coerceAtLeast(2f)
-    val radius = CornerRadius(minOf(4.dp.toPx(), barWidth / 2f))
+    val barWidth = ((size.width - gap * (buckets.size - 1)) / buckets.size).coerceAtLeast(3f)
+    val pillRadius = CornerRadius(barWidth / 2f)
 
     buckets.forEachIndexed { idx, bucket ->
         val x = idx * (barWidth + gap)
@@ -880,7 +1288,7 @@ private fun DrawScope.drawStackedBars(
                 color = bandColor,
                 topLeft = Offset(x - gap / 2f, 0f),
                 size = Size(barWidth + gap, size.height),
-                cornerRadius = CornerRadius(6.dp.toPx()),
+                cornerRadius = CornerRadius(8.dp.toPx()),
             )
         }
         val alpha = if (selectedIndex == null || chosen) 1f else fadedAlpha
@@ -889,46 +1297,46 @@ private fun DrawScope.drawStackedBars(
 
         var stackTop = size.height
         if (rxHeight > 0f) {
-            val h = rxHeight.coerceAtLeast(3.dp.toPx())
+            val h = rxHeight.coerceAtLeast(4.dp.toPx())
             stackTop -= h
             drawRoundRect(
                 color = rxColor,
                 topLeft = Offset(x, stackTop),
                 size = Size(barWidth, h),
-                cornerRadius = radius,
+                cornerRadius = pillRadius,
                 alpha = alpha,
             )
         }
         if (txHeight > 0f) {
-            val h = txHeight.coerceAtLeast(3.dp.toPx())
-            if (stackTop < size.height) stackTop -= 1.5.dp.toPx()
+            val h = txHeight.coerceAtLeast(4.dp.toPx())
+            if (stackTop < size.height) stackTop -= 2.dp.toPx()
             stackTop = (stackTop - h).coerceAtLeast(0f)
             drawRoundRect(
                 color = txColor,
                 topLeft = Offset(x, stackTop),
                 size = Size(barWidth, h),
-                cornerRadius = radius,
+                cornerRadius = pillRadius,
                 alpha = alpha,
             )
         }
         if (bucket.blockedCount > 0) {
             val h = 4.dp.toPx()
-            if (stackTop < size.height) stackTop -= 1.5.dp.toPx()
+            if (stackTop < size.height) stackTop -= 2.dp.toPx()
             stackTop = (stackTop - h).coerceAtLeast(0f)
             drawRoundRect(
                 color = blockedColor,
                 topLeft = Offset(x, stackTop),
                 size = Size(barWidth, h),
-                cornerRadius = radius,
+                cornerRadius = pillRadius,
                 alpha = alpha,
             )
         }
         if (rxHeight <= 0f && txHeight <= 0f && bucket.blockedCount <= 0) {
             drawRoundRect(
-                color = axisColor.copy(alpha = 0.35f),
+                color = axisColor.copy(alpha = 0.4f),
                 topLeft = Offset(x, size.height - 2.dp.toPx()),
                 size = Size(barWidth, 2.dp.toPx()),
-                cornerRadius = radius,
+                cornerRadius = pillRadius,
             )
         }
     }
@@ -950,7 +1358,7 @@ private fun ChartLegendDot(color: Color, label: String) {
         Box(
             modifier = Modifier
                 .size(10.dp)
-                .clip(RoundedCornerShape(3.dp))
+                .clip(CircleShape)
                 .background(color),
         )
         Text(

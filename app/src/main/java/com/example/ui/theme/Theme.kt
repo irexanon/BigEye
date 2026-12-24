@@ -27,15 +27,15 @@ import com.example.data.prefs.ThemeMode
 
 val BigEyeShapes = Shapes(
     small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(18.dp),
     large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(32.dp),
 )
 
 @Composable
 fun BigEyeTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    useDynamicColor: Boolean = true,
+    useDynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -63,10 +63,6 @@ fun BigEyeTheme(
     )
 }
 
-/**
- * Pure-Kotlin icon color quantizer & tonal seed scheme (Blocker-style) for AppDetailScreen
- * so each app's detail page carries subtle, accessible Material 3 seeded accent surfaces.
- */
 fun extractAppSeedColor(drawable: Drawable?): Color? {
     if (drawable == null) return null
     val bmp = runCatching {
@@ -95,7 +91,6 @@ fun extractAppSeedColor(drawable: Drawable?): Color? {
             ColorUtils.colorToHSL(px, hsl)
             val sat = hsl[1]
             val lum = hsl[2]
-            // Prefer vibrant mid-tone pixels over near-white or near-black background pixels
             if (sat < 0.18f || lum < 0.12f || lum > 0.90f) continue
             val weight = ((sat * 100f).toLong()).coerceAtLeast(1L)
             rSum += ((px ushr 16) and 0xFF) * weight
@@ -129,29 +124,22 @@ fun BigEyeSeededTheme(
     val targetPrimary = remember(hsl, isDark) {
         val adj = hsl.copyOf()
         adj[1] = adj[1].coerceIn(0.45f, 0.78f)
-        adj[2] = if (isDark) 0.72f else 0.38f
+        adj[2] = if (isDark) 0.72f else 0.36f
         Color(ColorUtils.HSLToColor(adj))
     }
     val targetOnPrimary = remember(targetPrimary) {
-        if (targetPrimary.luminance() > 0.45f) Color(0xFF101318) else Color.White
+        if (targetPrimary.luminance() > 0.45f) Color(0xFF002117) else Color.White
     }
     val targetPrimaryContainer = remember(hsl, isDark) {
         val adj = hsl.copyOf()
         adj[1] = adj[1].coerceIn(0.35f, 0.65f)
-        adj[2] = if (isDark) 0.25f else 0.88f
+        adj[2] = if (isDark) 0.22f else 0.88f
         Color(ColorUtils.HSLToColor(adj))
     }
     val targetOnPrimaryContainer = remember(hsl, isDark) {
         val adj = hsl.copyOf()
         adj[1] = adj[1].coerceIn(0.40f, 0.75f)
-        adj[2] = if (isDark) 0.90f else 0.16f
-        Color(ColorUtils.HSLToColor(adj))
-    }
-    val targetSecondary = remember(hsl, isDark) {
-        val adj = hsl.copyOf()
-        adj[0] = (adj[0] + 32f) % 360f
-        adj[1] = adj[1].coerceIn(0.30f, 0.60f)
-        adj[2] = if (isDark) 0.70f else 0.40f
+        adj[2] = if (isDark) 0.90f else 0.14f
         Color(ColorUtils.HSLToColor(adj))
     }
 
@@ -161,7 +149,6 @@ fun BigEyeSeededTheme(
         onPrimary = animateColorAsState(targetOnPrimary, spec, label = "seedOnPrimary").value,
         primaryContainer = animateColorAsState(targetPrimaryContainer, spec, label = "seedContainer").value,
         onPrimaryContainer = animateColorAsState(targetOnPrimaryContainer, spec, label = "seedOnContainer").value,
-        secondary = animateColorAsState(targetSecondary, spec, label = "seedSecondary").value,
     )
 
     MaterialTheme(

@@ -39,11 +39,22 @@ class SystemCaManager(
     private val rootShell: RootShellController,
 ) {
     private val caDir = File(context.filesDir, "ca").apply { mkdirs() }
-    private val certFile = File(caDir, "bigeye_ca.crt")
-    private val keyFile = File(caDir, "bigeye_ca.key")
+    val certFile = File(caDir, "bigeye_ca.crt")
+    val keyFile = File(caDir, "bigeye_ca.key")
 
     private val _caStatus = MutableStateFlow(CaStatus())
     val caStatus: StateFlow<CaStatus> = _caStatus.asStateFlow()
+
+    private fun enforceKeyPermissions() {
+        if (keyFile.exists()) {
+            // Strict owner-only 0600 permissions for the Root CA private key
+            keyFile.setReadable(false, false)
+            keyFile.setWritable(false, false)
+            keyFile.setExecutable(false, false)
+            keyFile.setReadable(true, true)
+            keyFile.setWritable(true, true)
+        }
+    }
 
     suspend fun ensureRootCa(): Pair<String, String> = withContext(Dispatchers.IO) {
         if (!certFile.exists() || !keyFile.exists() || certFile.readText().isBlank()) {
@@ -51,6 +62,7 @@ class SystemCaManager(
             certFile.writeText(certPem)
             keyFile.writeText(keyPem)
         }
+        enforceKeyPermissions()
         val certPem = certFile.readText()
         val keyPem = keyFile.readText()
         if (!_caStatus.value.certGenerated || _caStatus.value.hashFilename.isBlank()) {
@@ -69,8 +81,25 @@ class SystemCaManager(
         val (certPem, keyPem) = DynamicCertManager.generateRootCa()
         certFile.writeText(certPem)
         keyFile.writeText(keyPem)
+        enforceKeyPermissions()
         refreshStatus("Generated fresh BigEye Root CA")
         certPem to keyPem
+    }
+
+    suspend fun deleteRootCa(): Result<CaStatus> = withContext(Dispatchers.IO) {
+        val hashName = _caStatus.value.hashFilename.ifBlank {
+            if (certFile.exists()) DynamicCertManager.computeAndroidCaFilename(certFile.readText()) else "bigeye.0"
+        }
+        rootShell.runRoot(buildUninstallScript(hashName), bulk = true)
+        runCatching { certFile.delete() }
+        runCatching { keyFile.delete() }
+        caDir.listFiles()?.filter { it.name.endsWith(".0") }?.forEach { runCatching { it.delete() } }
+        val cleared = CaStatus(
+            certGenerated = false,
+            lastMessage = "Removed Root CA and deleted private key",
+        )
+        _caStatus.value = cleared
+        Result.success(cleared)
     }
 
     suspend fun refreshStatus(message: String = "", error: String? = null): CaStatus = withContext(Dispatchers.IO) {
@@ -132,7 +161,7 @@ class SystemCaManager(
         val res = rootShell.runRoot(script, bulk = true)
         if (!res.isSuccess) {
             val errMsg = res.stderr.ifBlank { res.stdout }.ifBlank { "Root mount script exited with failure" }
-            val st = refreshStatus(message = "CA mount failed", error = errMsg)
+            refreshStatus(message = "CA mount failed", error = errMsg)
             return@withContext Result.failure(IllegalStateException(errMsg))
         }
 
@@ -172,7 +201,6 @@ class SystemCaManager(
             val targetCert = cf.generateCertificate(ByteArrayInputStream(certPem.toByteArray(Charsets.UTF_8))) as X509Certificate
             val targetDer = targetCert.encoded
 
-            // Check live AndroidCAStore first (reflects current mount namespace without app restart if accessible)
             val ks = runCatching {
                 KeyStore.getInstance("AndroidCAStore").apply { load(null) }
             }.getOrNull()
@@ -184,7 +212,6 @@ class SystemCaManager(
                 }
             }
 
-            // Fallback to default TrustManagerFactory
             val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
             tmf.init(null as KeyStore?)
             val tm = tmf.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull() ?: return false
@@ -202,15 +229,6 @@ class SystemCaManager(
     }
 
     companion object {
-        /**
-         * Proven Android 14–16 Conscrypt APEX CA installation script:
-         * 1. Never `rm -rf` an active mountpoint under `set -e` — safely unmount first.
-         * 2. Stage APEX/system certificates in a temp staging folder, mount `tmpfs` directly onto
-         *    `/system/etc/security/cacerts` (valid SELinux path reachable by appdomain), copy staged certs
-         *    back in, and apply `chown root:shell`, `0644`, and `system_security_cacerts_file` context.
-         * 3. Bind-mount `/system/etc/security/cacerts` over `/apex/com.android.conscrypt/cacerts` in
-         *    global ns + zygote/zygote64/webview_zygote/system_server + running user app PIDs via `nsenter`.
-         */
         fun buildInstallScript(sourcePath: String, hashName: String, installBootScript: Boolean): String {
             val core = """
                 SRC="$sourcePath"
@@ -223,7 +241,6 @@ class SystemCaManager(
                 rm -rf "${'$'}STAGE" 2>/dev/null || true
                 mkdir -p "${'$'}STAGE" || exit 1
 
-                # Unmount any stale BigEye or previous mounts cleanly before staging
                 for P in /apex/com.android.conscrypt/cacerts /system/etc/security/cacerts; do
                     while mountpoint -q "${'$'}P" 2>/dev/null || grep -q " ${'$'}P " /proc/mounts 2>/dev/null; do
                         umount -l "${'$'}P" 2>/dev/null || break
@@ -237,7 +254,6 @@ class SystemCaManager(
                 fi
                 cp -f "${'$'}SRC" "${'$'}STAGE/$hashName" || exit 1
 
-                # Mount tmpfs directly on /system/etc/security/cacerts so appdomain can traverse it
                 mkdir -p /system/etc/security/cacerts 2>/dev/null || true
                 mount -t tmpfs tmpfs /system/etc/security/cacerts || exit 1
                 cp -f "${'$'}STAGE"/* /system/etc/security/cacerts/ || exit 1
@@ -252,10 +268,8 @@ class SystemCaManager(
                     chcon -R u:object_r:system_security_cacerts_file:s0 /system/etc/security/cacerts 2>/dev/null || \
                         chcon -R u:object_r:system_file:s0 /system/etc/security/cacerts 2>/dev/null || true
 
-                    # Bind into root/init mount namespace
                     mount --bind /system/etc/security/cacerts /apex/com.android.conscrypt/cacerts || exit 1
 
-                    # Propagate to Zygotes & system_server so newly launched apps inherit the CA
                     for ZPID in ${'$'}(pidof zygote zygote64 webview_zygote system_server 2>/dev/null); do
                         nsenter --mount=/proc/${'$'}ZPID/ns/mnt -- sh -c '
                             umount -l /apex/com.android.conscrypt/cacerts 2>/dev/null || true
@@ -263,7 +277,6 @@ class SystemCaManager(
                         ' 2>/dev/null || true
                     done
 
-                    # Propagate into already-running user apps (UID >= 10000)
                     for APID in ${'$'}(ps -e -o pid= -o uid= 2>/dev/null | awk '${'$'}2 >= 10000 {print ${'$'}1}'); do
                         nsenter --mount=/proc/${'$'}APID/ns/mnt -- sh -c '
                             umount -l /apex/com.android.conscrypt/cacerts 2>/dev/null || true

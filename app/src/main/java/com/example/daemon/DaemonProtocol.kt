@@ -3,6 +3,17 @@ package com.example.daemon
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+object DaemonProtocolVersion {
+    const val CURRENT = 2
+    const val UNIX_SOCKET_NAME = "bigeye_daemon_ipc_v2"
+}
+
+@Serializable
+data class HttpHeaderEntry(
+    val name: String,
+    val value: String,
+)
+
 @Serializable
 data class DaemonRule(
     val id: Long,
@@ -23,6 +34,7 @@ data class DaemonDomainBlock(
 
 @Serializable
 data class DaemonConfig(
+    val protocolVersion: Int = DaemonProtocolVersion.CURRENT,
     val proxyPort: Int = 18888,
     val dnsPort: Int = 18853,
     val appUid: Int = -1,
@@ -33,13 +45,18 @@ data class DaemonConfig(
     val blockedUids: Set<Int> = emptySet(),
     val blockedDomains: List<DaemonDomainBlock> = emptyList(),
     val rules: List<DaemonRule> = emptyList(),
+    val pcapOutputPath: String = "",
+    val pcapEnabled: Boolean = false,
 )
 
 @Serializable
 sealed interface DaemonCommand {
     @Serializable
-    @SerialName("auth")
-    data class Auth(val token: String) : DaemonCommand
+    @SerialName("hello")
+    data class Hello(
+        val protocolVersion: Int = DaemonProtocolVersion.CURRENT,
+        val clientUid: Int = -1,
+    ) : DaemonCommand
 
     @Serializable
     @SerialName("config")
@@ -53,7 +70,7 @@ sealed interface DaemonCommand {
         val method: String = "",
         val path: String = "",
         val statusCode: Int = 200,
-        val headersJson: String = "{}",
+        val headersJson: String = "[]",
         val body: String = "",
     ) : DaemonCommand
 
@@ -67,11 +84,15 @@ sealed interface DaemonEvent {
     @Serializable
     @SerialName("heartbeat")
     data class Heartbeat(
+        val protocolVersion: Int = DaemonProtocolVersion.CURRENT,
         val pid: Int,
         val proxyPort: Int,
         val dnsPort: Int,
         val activeConnections: Int,
         val uptimeSec: Long,
+        val pcapActive: Boolean = false,
+        val pcapMode: String = "OFF",
+        val ipv6Bound: Boolean = false,
     ) : DaemonEvent
 
     @Serializable
@@ -98,6 +119,8 @@ sealed interface DaemonEvent {
         val isRewritten: Boolean,
         val isWebSocket: Boolean,
         val timestamp: Long,
+        val isEncrypted: Boolean = scheme.equals("https", true) || scheme.equals("wss", true),
+        val remoteIp: String = "",
     ) : DaemonEvent
 
     @Serializable
@@ -108,6 +131,8 @@ sealed interface DaemonEvent {
         val bytesSentDelta: Long,
         val bytesReceivedDelta: Long,
         val timestamp: Long,
+        val isForeground: Boolean = true,
+        val networkType: String = "UNKNOWN",
     ) : DaemonEvent
 
     @Serializable
@@ -120,6 +145,8 @@ sealed interface DaemonEvent {
         val protocol: String,
         val blocked: Boolean,
         val timestamp: Long,
+        val blockReason: String = "",
+        val isEncrypted: Boolean = remotePort == 443 || protocol.equals("HTTPS", true),
     ) : DaemonEvent
 
     @Serializable

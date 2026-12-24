@@ -1,24 +1,28 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,26 +30,24 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import com.example.R
-import com.example.data.local.TrafficBucketEntity
-import com.example.root.RootStatus
-import com.example.ui.common.ActivityBucketUi
+import com.example.data.local.ConnectionEventEntity
 import com.example.ui.common.AppIconAvatar
 import com.example.ui.common.BigEyeTopSearchHeader
-import com.example.ui.common.ExpressiveActivityChart
+import com.example.ui.common.ConnectedButtonGroup
 import com.example.ui.common.InlineEmptyMessage
-import com.example.ui.common.PeriodChip
-import com.example.ui.common.SectionHeader
+import com.example.ui.common.MorphingCaptureFab
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
 import com.example.ui.common.SmallBadge
@@ -53,275 +55,318 @@ import com.example.ui.common.TouchPointMenuBox
 import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.common.formatTimestamp
+import com.example.ui.common.sharedElementIfAvailable
 import com.example.ui.theme.MonoCodeStyle
-import com.example.ui.viewmodel.BigEyeViewModel
+import com.example.ui.theme.TabularStatStyle
 import com.example.ui.viewmodel.ConnectionFilterChip
-import com.example.ui.viewmodel.TimeRangeFilter
+import com.example.ui.viewmodel.LiveViewModel
 
-/**
- * BigBrother-style Timeline & Firewall activity log: interactive time-bucket chart,
- * live socket & DNS lookup log, and 1-tap / long-press domain & app blocking.
- * (HTTPS MITM / Reqable flows live separately on the Inspector tab.)
- */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun ActivityScreen(
-    viewModel: BigEyeViewModel,
+    viewModel: LiveViewModel,
+    onToggleRootEngine: () -> Unit,
     onOpenAppDetail: (Int) -> Unit,
     onOpenSettings: () -> Unit,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
-    val connections by viewModel.filteredConnections.collectAsStateWithLifecycle()
-    val connChip by viewModel.connectionFilterChip.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.flowSearchQuery.collectAsStateWithLifecycle()
-    val selectedRange by viewModel.selectedRange.collectAsStateWithLifecycle()
-    val timelineBuckets by viewModel.timelineBuckets.collectAsStateWithLifecycle()
-    val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
-    val daemonState by viewModel.daemonState.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val lazyPagingItems = viewModel.pagedConnections.collectAsLazyPagingItems()
 
-    var selectedBucketIdx by remember { mutableStateOf<Int?>(null) }
+    val searchQuery = state.searchQuery
+    val selectedChip = state.selectedChip
+    val livePaused = state.livePaused
+    val frozenConnections = state.frozenConnections
+    val blockedKeys = state.blockedKeys
+    val daemonRunning = state.daemonRunning
 
-    val chartBuckets = remember(timelineBuckets, selectedRange) {
-        buildTimelineBuckets(timelineBuckets, selectedRange)
+    val filterOptions = listOf(
+        ConnectionFilterChip.ALL to stringResource(R.string.conn_chip_all),
+        ConnectionFilterChip.UPLOADS to stringResource(R.string.conn_chip_uploads),
+        ConnectionFilterChip.UNENCRYPTED to stringResource(R.string.conn_chip_unencrypted),
+        ConnectionFilterChip.BLOCKED to stringResource(R.string.conn_chip_blocked),
+        ConnectionFilterChip.DNS to stringResource(R.string.conn_chip_dns),
+    )
+
+    val displayCount = if (livePaused) frozenConnections.size else lazyPagingItems.itemCount
+    val isEmpty = if (livePaused) {
+        frozenConnections.isEmpty()
+    } else {
+        lazyPagingItems.itemCount == 0 && lazyPagingItems.loadState.refresh !is LoadState.Loading
     }
-    val selectedBucket = selectedBucketIdx?.let { chartBuckets.getOrNull(it) }
 
-    val shownConnections = remember(connections, selectedBucket) {
-        if (selectedBucket == null) connections
-        else connections.filter { it.timestamp in selectedBucket.startMs..selectedBucket.endMs }
-    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            BigEyeTopSearchHeader(
+                query = searchQuery,
+                onQueryChange = viewModel::setSearchQuery,
+                placeholder = stringResource(R.string.timeline_search_hint),
+                testTag = "live_search_bar",
+                onOpenSettings = onOpenSettings,
+            )
 
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        BigEyeTopSearchHeader(
-            query = searchQuery,
-            onQueryChange = viewModel::setFlowSearchQuery,
-            placeholder = stringResource(R.string.timeline_search_hint),
-            testTag = "timeline_search_input",
-            onOpenSettings = onOpenSettings,
-            settingsBadge = rootStatus == RootStatus.DENIED || (rootStatus == RootStatus.GRANTED && !daemonState.running),
-            extraActions = {
-                if (connections.isNotEmpty()) {
-                    IconButton(
-                        onClick = { viewModel.clearCapturedData() },
-                        modifier = Modifier.testTag("clear_flows_button"),
-                    ) {
-                        Icon(Icons.Outlined.DeleteSweep, contentDescription = stringResource(R.string.clear_flows_confirm))
-                    }
-                }
-            },
-        )
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(SegmentedGap),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            item(key = "timeline_chart") {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceBright,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 840.dp)
-                        .padding(bottom = 8.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        SectionHeader(
-                            title = stringResource(R.string.section_throughput),
-                            trailing = selectedBucket?.let {
-                                "${it.label}: ↑${formatBytes(it.sentBytes)} ↓${formatBytes(it.receivedBytes)}"
-                            },
-                        )
-                        ExpressiveActivityChart(
-                            buckets = chartBuckets,
-                            selectedIndex = selectedBucketIdx,
-                            onSelectIndex = { selectedBucketIdx = it },
-                        )
-                    }
-                }
-            }
-
-            item(key = "timeline_filters") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 840.dp)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ConnectionFilterChip.entries.forEach { chip ->
-                        val labelRes = when (chip) {
-                            ConnectionFilterChip.ALL -> R.string.conn_chip_all
-                            ConnectionFilterChip.BLOCKED -> R.string.conn_chip_blocked
-                            ConnectionFilterChip.ALLOWED -> R.string.conn_chip_allowed
-                            ConnectionFilterChip.DNS -> R.string.conn_chip_dns
-                        }
-                        FilterChip(
-                            selected = connChip == chip,
-                            onClick = { viewModel.setConnectionFilterChip(chip) },
-                            label = { Text(stringResource(labelRes)) },
-                            modifier = Modifier.testTag("conn_chip_${chip.name.lowercase()}"),
-                        )
-                    }
-                    if (selectedBucket != null) {
-                        PeriodChip(
-                            label = "${selectedBucket.label} (${formatBytes(selectedBucket.sentBytes + selectedBucket.receivedBytes)})",
-                            onClear = { selectedBucketIdx = null },
-                        )
-                    }
-                }
-            }
-
-            if (shownConnections.isEmpty()) {
-                item(key = "empty_connections") {
-                    InlineEmptyMessage(
-                        title = stringResource(R.string.empty_connections_title),
-                        body = stringResource(R.string.empty_connections_body),
-                        icon = Icons.Outlined.Dns,
-                        actionLabel = if (!daemonState.running && rootStatus == RootStatus.GRANTED) {
-                            stringResource(R.string.action_start_engine)
-                        } else null,
-                        onAction = if (!daemonState.running && rootStatus == RootStatus.GRANTED) {
-                            { viewModel.toggleRootEngine() }
-                        } else null,
-                        modifier = Modifier.widthIn(max = 840.dp),
+                    Surface(
+                        shape = CircleShape,
+                        color = when {
+                            livePaused -> MaterialTheme.colorScheme.tertiary
+                            daemonRunning -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.outline
+                        },
+                        modifier = Modifier.size(9.dp),
+                    ) {}
+                    Text(
+                        text = if (livePaused) {
+                            stringResource(R.string.live_status_paused)
+                        } else if (daemonRunning) {
+                            stringResource(R.string.live_status_streaming)
+                        } else {
+                            stringResource(R.string.status_not_capturing)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("live_status_label"),
                     )
                 }
+                Text(
+                    text = "$displayCount",
+                    style = TabularStatStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            ConnectedButtonGroup(
+                options = filterOptions,
+                selected = selectedChip,
+                onSelect = viewModel::setConnectionFilterChip,
+                testTagPrefix = "live_filter",
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .widthIn(max = 720.dp)
+                    .align(Alignment.CenterHorizontally),
+            )
+
+            if (isEmpty) {
+                InlineEmptyMessage(
+                    title = stringResource(R.string.empty_connections_title),
+                    body = stringResource(R.string.empty_connections_body),
+                    icon = Icons.Outlined.GraphicEq,
+                    actionLabel = if (!daemonRunning) stringResource(R.string.action_start_engine) else null,
+                    onAction = if (!daemonRunning) onToggleRootEngine else null,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
             } else {
-                itemsIndexed(shownConnections, key = { _, c -> "conn_${c.id}" }) { index, conn ->
-                    val targetHost = conn.domain.ifBlank { conn.remoteIp }
-                    TouchPointMenuBox(
-                        onClick = { if (conn.uid > 0) onOpenAppDetail(conn.uid) },
-                        modifier = Modifier
-                            .widthIn(max = 840.dp)
-                            .animatedRow(this)
-                            .testTag("conn_item_${conn.id}"),
-                        menuContent = { dismiss ->
-                            if (conn.uid > 0 && conn.domain.isNotBlank()) {
-                                DropdownMenuItem(
-                                    text = { Text("Block ${conn.domain} for ${conn.appName}") },
-                                    leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
-                                    onClick = {
-                                        viewModel.toggleDomainBlock(conn.uid, conn.domain)
-                                        dismiss()
-                                    },
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(SegmentedGap),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (livePaused) {
+                        itemsIndexed(frozenConnections, key = { _, c -> c.id }) { idx, conn ->
+                            ConnectionEventRow(
+                                idx = idx,
+                                count = frozenConnections.size,
+                                conn = conn,
+                                blockedKeys = blockedKeys,
+                                onOpenAppDetail = onOpenAppDetail,
+                                onToggleDomainBlock = viewModel::toggleDomainBlock,
+                                onToggleAppBlock = viewModel::toggleAppNetworkBlock,
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .animatedRow(this),
+                            )
+                        }
+                    } else {
+                        items(
+                            count = lazyPagingItems.itemCount,
+                            key = lazyPagingItems.itemKey { it.id },
+                        ) { idx ->
+                            val conn = lazyPagingItems[idx]
+                            if (conn != null) {
+                                ConnectionEventRow(
+                                    idx = idx,
+                                    count = lazyPagingItems.itemCount,
+                                    conn = conn,
+                                    blockedKeys = blockedKeys,
+                                    onOpenAppDetail = onOpenAppDetail,
+                                    onToggleDomainBlock = viewModel::toggleDomainBlock,
+                                    onToggleAppBlock = viewModel::toggleAppNetworkBlock,
+                                    sharedTransitionScope = sharedTransitionScope,
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    modifier = Modifier
+                                        .widthIn(max = 720.dp)
+                                        .animatedRow(this),
                                 )
                             }
-                            if (conn.uid > 0) {
-                                DropdownMenuItem(
-                                    text = { Text("Inspect ${conn.appName}") },
-                                    leadingIcon = { Icon(Icons.Outlined.Visibility, contentDescription = null) },
-                                    onClick = {
-                                        onOpenAppDetail(conn.uid)
-                                        dismiss()
-                                    },
-                                )
-                            }
-                        },
-                    ) {
-                        SegmentedListItem(
-                            index = index,
-                            count = shownConnections.size,
-                            headline = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    SmallBadge(
-                                        text = conn.protocol,
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                    Text(
-                                        text = targetHost,
-                                        style = MonoCodeStyle,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                }
-                            },
-                            leadingContent = {
-                                AppIconAvatar(
-                                    packageName = conn.packageName,
-                                    appName = conn.appName,
-                                    size = 38.dp,
-                                )
-                            },
-                            supportingContent = {
-                                val endpoint = if (conn.remotePort > 0) "${conn.remoteIp}:${conn.remotePort}" else conn.remoteIp
-                                Text(
-                                    text = "${conn.appName} • $endpoint • ${formatTimestamp(conn.timestamp)}",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            trailingContent = {
-                                SmallBadge(
-                                    text = if (conn.blocked) "BLOCK" else "ALLOW",
-                                    containerColor = if (conn.blocked) {
-                                        MaterialTheme.colorScheme.errorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    },
-                                    contentColor = if (conn.blocked) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    },
-                                )
-                            },
-                        )
+                        }
                     }
                 }
             }
         }
+
+        MorphingCaptureFab(
+            isPausedOrStopped = livePaused,
+            icon = if (livePaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+            contentDescription = if (livePaused) {
+                stringResource(R.string.cd_resume_live)
+            } else {
+                stringResource(R.string.cd_pause_live)
+            },
+            onClick = { viewModel.toggleLiveFeedPaused() },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(20.dp)
+                .testTag("live_pause_resume_fab"),
+        )
     }
 }
 
-private fun buildTimelineBuckets(
-    buckets: List<TrafficBucketEntity>,
-    selectedRange: TimeRangeFilter,
-): List<ActivityBucketUi> {
-    val bucketCount = 12
-    val windowMs = selectedRange.durationMs ?: 86_400_000L
-    val step = (windowMs / bucketCount).coerceAtLeast(1L)
-    val now = System.currentTimeMillis()
-    val sent = LongArray(bucketCount)
-    val recv = LongArray(bucketCount)
-    val blocked = IntArray(bucketCount)
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun ConnectionEventRow(
+    idx: Int,
+    count: Int,
+    conn: ConnectionEventEntity,
+    blockedKeys: Set<String>,
+    onOpenAppDetail: (Int) -> Unit,
+    onToggleDomainBlock: (Int, String) -> Unit,
+    onToggleAppBlock: (Int, String) -> Unit,
+    sharedTransitionScope: SharedTransitionScope?,
+    animatedVisibilityScope: AnimatedVisibilityScope?,
+    modifier: Modifier = Modifier,
+) {
+    val targetDomain = conn.domain.trim()
+    val isDomainBlocked = targetDomain.isNotBlank() &&
+        "${conn.uid}:${targetDomain.lowercase()}" in blockedKeys
 
-    for (b in buckets) {
-        val age = (now - b.bucketStartMs).coerceIn(0L, windowMs - 1L)
-        val idx = (bucketCount - 1 - (age / step).toInt()).coerceIn(0, bucketCount - 1)
-        sent[idx] += b.txBytes
-        recv[idx] += b.rxBytes
-        blocked[idx] += b.blockedCount
-    }
-
-    val labels = when (selectedRange) {
-        TimeRangeFilter.ONE_HOUR -> List(bucketCount) { i -> if (i == bucketCount - 1) "Now" else "-${(bucketCount - 1 - i) * 5}m" }
-        TimeRangeFilter.SEVEN_DAYS -> List(bucketCount) { i -> if (i == bucketCount - 1) "Now" else "-${(bucketCount - 1 - i) * 14}h" }
-        else -> List(bucketCount) { i -> if (i == bucketCount - 1) "Now" else "-${(bucketCount - 1 - i) * 2}h" }
-    }
-
-    return List(bucketCount) { idx ->
-        val slotEnd = now - (bucketCount - 1 - idx) * step
-        ActivityBucketUi(
+    TouchPointMenuBox(
+        onClick = { onOpenAppDetail(conn.uid) },
+        menuContent = { dismiss ->
+            if (targetDomain.isNotBlank()) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (isDomainBlocked) stringResource(R.string.action_unblock_domain)
+                            else stringResource(R.string.action_block_domain)
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            if (isDomainBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        onToggleDomainBlock(conn.uid, targetDomain)
+                        dismiss()
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_block_app)) },
+                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
+                onClick = {
+                    onToggleAppBlock(conn.uid, conn.packageName)
+                    dismiss()
+                },
+            )
+        },
+        modifier = modifier,
+    ) {
+        SegmentedListItem(
             index = idx,
-            label = labels[idx],
-            sentBytes = sent[idx],
-            receivedBytes = recv[idx],
-            blockedCount = blocked[idx],
-            startMs = slotEnd - step,
-            endMs = slotEnd,
+            count = count,
+            leadingContent = {
+                AppIconAvatar(
+                    packageName = conn.packageName,
+                    appName = conn.appName,
+                    size = 38.dp,
+                    modifier = Modifier.sharedElementIfAvailable(
+                        key = "app_icon_${conn.uid}",
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                    ),
+                )
+            },
+            headline = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = targetDomain.ifBlank { conn.remoteIp },
+                        style = MonoCodeStyle,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (conn.countryCode.isNotBlank()) {
+                        SmallBadge(
+                            text = conn.countryCode,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (conn.blocked) {
+                        SmallBadge(
+                            text = stringResource(R.string.badge_blocked),
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    } else if (!conn.isEncrypted && !conn.protocol.equals("DNS", true)) {
+                        SmallBadge(
+                            text = stringResource(R.string.badge_unencrypted),
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    }
+                }
+            },
+            supportingContent = {
+                val reasonPart = if (conn.blockReason.isNotBlank()) " • ${conn.blockReason}" else ""
+                val bytesPart = if (conn.bytesSent + conn.bytesReceived > 0L) {
+                    " • ↑${formatBytes(conn.bytesSent)} ↓${formatBytes(conn.bytesReceived)}"
+                } else ""
+                Text(
+                    text = "${conn.appName} • ${conn.protocol} :${conn.remotePort} • ${formatTimestamp(conn.timestamp)}$bytesPart$reasonPart",
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            trailingContent = {
+                if (targetDomain.isNotBlank()) {
+                    IconButton(
+                        onClick = { onToggleDomainBlock(conn.uid, targetDomain) },
+                        modifier = Modifier.testTag("live_block_${conn.id}"),
+                    ) {
+                        Icon(
+                            imageVector = if (isDomainBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
+                            contentDescription = if (isDomainBlocked) {
+                                stringResource(R.string.action_unblock_domain)
+                            } else {
+                                stringResource(R.string.action_block_domain)
+                            },
+                            tint = if (isDomainBlocked) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
         )
     }
 }

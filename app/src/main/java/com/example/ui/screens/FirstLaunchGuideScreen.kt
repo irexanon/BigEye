@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
@@ -37,16 +38,23 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.root.RootStatus
@@ -57,18 +65,35 @@ import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
 import com.example.ui.common.SegmentedSwitchRow
 import com.example.ui.common.ShapedIcon
-import com.example.ui.viewmodel.BigEyeViewModel
+import com.example.ui.common.hasUsageAccessPermission
+import com.example.ui.common.openUsageAccessSettings
+import com.example.ui.viewmodel.ShellViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FirstLaunchGuideScreen(
-    viewModel: BigEyeViewModel,
+    viewModel: ShellViewModel,
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
-    val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
-    val caStatus by viewModel.caStatus.collectAsStateWithLifecycle()
-    val xposedStatus by viewModel.xposedStatus.collectAsStateWithLifecycle()
-    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val rootStatus = state.rootStatus
+    val caStatus = state.caStatus
+    val xposedStatus = state.xposedStatus
+    val prefs = state.preferences
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var usageAccessGranted by remember { mutableStateOf(hasUsageAccessPermission(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                usageAccessGranted = hasUsageAccessPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     BackHandler(enabled = step > 0) {
         step = (step - 1).coerceAtLeast(0)
@@ -76,7 +101,7 @@ fun FirstLaunchGuideScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             BigEyeFlexibleTopBar(
                 title = { Text(stringResource(R.string.onboarding_title)) },
@@ -205,7 +230,7 @@ fun FirstLaunchGuideScreen(
                                             Icon(
                                                 Icons.Filled.CheckCircle,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.secondary,
+                                                tint = MaterialTheme.colorScheme.primary,
                                             )
                                         } else {
                                             FilledTonalButton(onClick = { viewModel.refreshDiagnostics() }) {
@@ -227,6 +252,52 @@ fun FirstLaunchGuideScreen(
                                     shapeKind = ExpressiveShapeKind.CLOVER_4,
                                     title = stringResource(R.string.onboarding_step2_title),
                                     body = stringResource(R.string.onboarding_step2_body),
+                                )
+                            }
+                            item {
+                                SectionHeader(
+                                    title = stringResource(R.string.onboarding_usage_access_header),
+                                    modifier = Modifier.widthIn(max = 720.dp),
+                                )
+                            }
+                            item {
+                                SegmentedListItem(
+                                    index = 0,
+                                    count = 1,
+                                    onClick = { openUsageAccessSettings(context) },
+                                    headline = { Text(stringResource(R.string.onboarding_usage_access_title)) },
+                                    supportingContent = {
+                                        Text(
+                                            if (usageAccessGranted) {
+                                                stringResource(R.string.onboarding_usage_access_granted)
+                                            } else {
+                                                stringResource(R.string.onboarding_usage_access_needed)
+                                            }
+                                        )
+                                    },
+                                    leadingContent = {
+                                        ShapedIcon(
+                                            icon = Icons.Outlined.QueryStats,
+                                            shapeKind = ExpressiveShapeKind.COOKIE_4,
+                                        )
+                                    },
+                                    trailingContent = {
+                                        if (usageAccessGranted) {
+                                            Icon(
+                                                Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        } else {
+                                            FilledTonalButton(onClick = { openUsageAccessSettings(context) }) {
+                                                Text(stringResource(R.string.onboarding_usage_access_action))
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .widthIn(max = 720.dp)
+                                        .padding(bottom = 8.dp)
+                                        .testTag("onboarding_usage_access_row"),
                                 )
                             }
                             item {
@@ -288,6 +359,7 @@ fun FirstLaunchGuideScreen(
                                         .widthIn(max = 720.dp),
                                     verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                                 ) {
+                                    val caError = caStatus.lastError
                                     SegmentedListItem(
                                         index = 0,
                                         count = 2,
@@ -296,7 +368,7 @@ fun FirstLaunchGuideScreen(
                                         supportingContent = {
                                             Text(
                                                 when {
-                                                    caStatus.lastError != null -> caStatus.lastError ?: ""
+                                                    !caError.isNullOrBlank() -> caError
                                                     caStatus.isReadyForMitm -> stringResource(
                                                         R.string.setup_step2_ok,
                                                         caStatus.hashFilename,
@@ -313,7 +385,7 @@ fun FirstLaunchGuideScreen(
                                                 Icon(
                                                     Icons.Filled.CheckCircle,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                    tint = MaterialTheme.colorScheme.primary,
                                                 )
                                             }
                                         },
@@ -325,9 +397,13 @@ fun FirstLaunchGuideScreen(
                                         onClick = { viewModel.openLSPosedManager() },
                                         headline = { Text(stringResource(R.string.setup_action_open_lsposed)) },
                                         supportingContent = {
+                                            val scopedPart = stringResource(
+                                                R.string.label_scoped_count,
+                                                xposedStatus.scopedPackages.size,
+                                            )
                                             Text(
                                                 if (xposedStatus.isServiceBound) {
-                                                    "${xposedStatus.frameworkName} • ${xposedStatus.scopedPackages.size} scoped"
+                                                    "${xposedStatus.frameworkName} • $scopedPart"
                                                 } else {
                                                     stringResource(R.string.setup_step3_fail)
                                                 }

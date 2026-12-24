@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -19,9 +20,18 @@ enum class ThemeMode {
     DARK,
 }
 
+enum class FeatureGuideId {
+    DEEP_CAPTURE,
+    GLOBAL_CAPTURE,
+    LIVE_PCAP,
+    BOOT_PERSISTENCE,
+    RULES_AND_BREAKPOINTS,
+}
+
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val useDynamicColor: Boolean = true,
+    // Emerald palette is default; Material You dynamic color is optional
+    val useDynamicColor: Boolean = false,
     val showSystemApps: Boolean = false,
     val proxyPort: Int = 18888,
     val dnsPort: Int = 18853,
@@ -31,7 +41,12 @@ data class UserPreferences(
     val onboardingCompleted: Boolean = false,
     val passiveDnsMonitor: Boolean = true,
     val bootDaemonEnabled: Boolean = false,
-)
+    val retentionDays: Int = 7,
+    val pcapCaptureEnabled: Boolean = false,
+    val seenGuides: Set<String> = emptySet(),
+) {
+    fun hasSeenGuide(guide: FeatureGuideId): Boolean = guide.name in seenGuides
+}
 
 class UserPreferencesRepository(private val context: Context) {
 
@@ -47,6 +62,9 @@ class UserPreferencesRepository(private val context: Context) {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val PASSIVE_DNS_MONITOR = booleanPreferencesKey("passive_dns_monitor")
         val BOOT_DAEMON_ENABLED = booleanPreferencesKey("boot_daemon_enabled")
+        val RETENTION_DAYS = intPreferencesKey("retention_days")
+        val PCAP_CAPTURE_ENABLED = booleanPreferencesKey("pcap_capture_enabled")
+        val SEEN_GUIDES = stringSetPreferencesKey("seen_feature_guides")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.bigEyeDataStore.data.map { prefs ->
@@ -54,7 +72,7 @@ class UserPreferencesRepository(private val context: Context) {
         val themeMode = runCatching { ThemeMode.valueOf(modeName) }.getOrDefault(ThemeMode.SYSTEM)
         UserPreferences(
             themeMode = themeMode,
-            useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: true,
+            useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
             showSystemApps = prefs[Keys.SHOW_SYSTEM_APPS] ?: false,
             proxyPort = prefs[Keys.PROXY_PORT] ?: 18888,
             dnsPort = prefs[Keys.DNS_PORT] ?: 18853,
@@ -64,6 +82,9 @@ class UserPreferencesRepository(private val context: Context) {
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             passiveDnsMonitor = prefs[Keys.PASSIVE_DNS_MONITOR] ?: true,
             bootDaemonEnabled = prefs[Keys.BOOT_DAEMON_ENABLED] ?: false,
+            retentionDays = (prefs[Keys.RETENTION_DAYS] ?: 7).coerceIn(1, 30),
+            pcapCaptureEnabled = prefs[Keys.PCAP_CAPTURE_ENABLED] ?: false,
+            seenGuides = prefs[Keys.SEEN_GUIDES] ?: emptySet(),
         )
     }
 
@@ -109,5 +130,26 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setBootDaemonEnabled(enabled: Boolean) {
         context.bigEyeDataStore.edit { it[Keys.BOOT_DAEMON_ENABLED] = enabled }
+    }
+
+    suspend fun setRetentionDays(days: Int) {
+        context.bigEyeDataStore.edit { it[Keys.RETENTION_DAYS] = days.coerceIn(1, 30) }
+    }
+
+    suspend fun setPcapCaptureEnabled(enabled: Boolean) {
+        context.bigEyeDataStore.edit { it[Keys.PCAP_CAPTURE_ENABLED] = enabled }
+    }
+
+    suspend fun markGuideSeen(guide: FeatureGuideId) {
+        context.bigEyeDataStore.edit { prefs ->
+            val current = prefs[Keys.SEEN_GUIDES] ?: emptySet()
+            prefs[Keys.SEEN_GUIDES] = current + guide.name
+        }
+    }
+
+    suspend fun resetFeatureGuides() {
+        context.bigEyeDataStore.edit { prefs ->
+            prefs[Keys.SEEN_GUIDES] = emptySet()
+        }
     }
 }

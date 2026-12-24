@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,17 +10,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Launch
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -35,102 +38,50 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.InstalledAppInfo
-import com.example.data.local.AppInspectionPolicyEntity
-import com.example.data.local.AppMonitorStatsEntity
-import com.example.root.RootStatus
-import com.example.ui.common.BadgedAppAvatar
+import com.example.ui.common.AppIconAvatar
 import com.example.ui.common.BigEyeTopSearchHeader
+import com.example.ui.common.InlineEmptyMessage
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
+import com.example.ui.common.SmallBadge
 import com.example.ui.common.TouchPointMenuBox
 import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
-import com.example.ui.theme.MonoCodeStyle
+import com.example.ui.common.sharedElementIfAvailable
+import com.example.ui.theme.TabularStatStyle
 import com.example.ui.viewmodel.AppFilterMode
 import com.example.ui.viewmodel.AppSortMode
-import com.example.ui.viewmodel.BigEyeViewModel
+import com.example.ui.viewmodel.AppsViewModel
 
-private data class AppRowUiModel(
-    val app: InstalledAppInfo,
-    val stats: AppMonitorStatsEntity?,
-    val policy: AppInspectionPolicyEntity?,
-)
-
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun AppsScreen(
-    viewModel: BigEyeViewModel,
+    viewModel: AppsViewModel,
     onOpenAppDetail: (Int) -> Unit,
     onOpenSettings: () -> Unit,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
-    val apps by viewModel.installedApps.collectAsStateWithLifecycle()
-    val statsList by viewModel.appStats.collectAsStateWithLifecycle()
-    val policiesList by viewModel.policies.collectAsStateWithLifecycle()
-    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
-    val filterMode by viewModel.appFilterMode.collectAsStateWithLifecycle()
-    val sortMode by viewModel.appSortMode.collectAsStateWithLifecycle()
-    val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
-    val daemonState by viewModel.daemonState.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchQuery = state.searchQuery
+    val filterMode = state.filterMode
+    val sortMode = state.sortMode
+    val rows = state.rows
 
     var sortMenuOpen by remember { mutableStateOf(false) }
 
-    val rows = remember(apps, statsList, policiesList, prefs.showSystemApps, searchQuery, filterMode, sortMode) {
-        val statsMap = statsList.associateBy { it.uid }
-        val policyMap = policiesList.associateBy { it.uid }
-        val q = searchQuery.trim()
-
-        apps.map { app ->
-            AppRowUiModel(
-                app = app,
-                stats = statsMap[app.uid],
-                policy = policyMap[app.uid],
-            )
-        }.filter { row ->
-            val hasActivity = (row.stats?.bytesSent ?: 0L) + (row.stats?.bytesReceived ?: 0L) > 0L ||
-                (row.stats?.blockedCount ?: 0) > 0 || (row.stats?.flowCount ?: 0) > 0
-            val matchesFilter = when (filterMode) {
-                AppFilterMode.ALL -> prefs.showSystemApps || !row.app.isSystem || row.policy?.inspectHttps == true || row.policy?.blockNetwork == true
-                AppFilterMode.ACTIVE -> hasActivity && (prefs.showSystemApps || !row.app.isSystem)
-                AppFilterMode.INSPECTED -> row.policy?.inspectHttps == true
-                AppFilterMode.BLOCKED -> row.policy?.blockNetwork == true
-                AppFilterMode.SYSTEM -> row.app.isSystem
-            }
-            val matchesSearch = q.isEmpty() ||
-                row.app.appName.contains(q, ignoreCase = true) ||
-                row.app.packageName.contains(q, ignoreCase = true) ||
-                row.app.uid.toString().contains(q)
-            matchesFilter && matchesSearch
-        }.sortedWith(
-            when (sortMode) {
-                AppSortMode.TOTAL_BYTES -> compareByDescending<AppRowUiModel> {
-                    (it.stats?.bytesSent ?: 0L) + (it.stats?.bytesReceived ?: 0L)
-                }.thenByDescending { it.policy?.inspectHttps == true }
-                    .thenBy { it.app.appName.lowercase() }
-                AppSortMode.SENT_BYTES -> compareByDescending<AppRowUiModel> { it.stats?.bytesSent ?: 0L }
-                    .thenBy { it.app.appName.lowercase() }
-                AppSortMode.RECENT -> compareByDescending<AppRowUiModel> { it.stats?.lastActiveAt ?: 0L }
-                    .thenBy { it.app.appName.lowercase() }
-                AppSortMode.NAME -> compareBy { it.app.appName.lowercase() }
-            }
-        )
-    }
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         BigEyeTopSearchHeader(
             query = searchQuery,
-            onQueryChange = viewModel::setAppSearchQuery,
+            onQueryChange = viewModel::setSearchQuery,
             placeholder = stringResource(R.string.apps_search_hint),
-            testTag = "apps_search_input",
+            testTag = "apps_search_bar",
             onOpenSettings = onOpenSettings,
-            settingsBadge = rootStatus == RootStatus.DENIED || (rootStatus == RootStatus.GRANTED && !daemonState.running),
             extraActions = {
                 Box {
                     IconButton(
@@ -139,168 +90,193 @@ fun AppsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.Sort,
-                            contentDescription = stringResource(R.string.sort_total_bytes),
+                            contentDescription = stringResource(R.string.sort_sent),
                         )
                     }
                     DropdownMenu(
                         expanded = sortMenuOpen,
                         onDismissRequest = { sortMenuOpen = false },
                     ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.sort_total_bytes)) },
-                            onClick = { viewModel.setAppSortMode(AppSortMode.TOTAL_BYTES); sortMenuOpen = false },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.sort_sent)) },
-                            onClick = { viewModel.setAppSortMode(AppSortMode.SENT_BYTES); sortMenuOpen = false },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.sort_recent)) },
-                            onClick = { viewModel.setAppSortMode(AppSortMode.RECENT); sortMenuOpen = false },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.sort_name)) },
-                            onClick = { viewModel.setAppSortMode(AppSortMode.NAME); sortMenuOpen = false },
-                        )
+                        listOf(
+                            AppSortMode.SENT_BYTES to R.string.sort_sent,
+                            AppSortMode.TOTAL_BYTES to R.string.sort_total_bytes,
+                            AppSortMode.BACKGROUND_BYTES to R.string.sort_background,
+                            AppSortMode.RECENT to R.string.sort_recent,
+                            AppSortMode.NAME to R.string.sort_name,
+                        ).forEach { (mode, resId) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(resId),
+                                        fontWeight = if (sortMode == mode) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                },
+                                onClick = {
+                                    viewModel.setSortMode(mode)
+                                    sortMenuOpen = false
+                                },
+                            )
+                        }
                     }
                 }
             },
         )
 
-        Row(
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 840.dp)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .widthIn(max = 720.dp)
+                .align(Alignment.CenterHorizontally),
         ) {
-            FilterChip(
-                selected = filterMode == AppFilterMode.ALL,
-                onClick = { viewModel.setAppFilterMode(AppFilterMode.ALL) },
-                label = { Text(stringResource(R.string.filter_all)) },
-                modifier = Modifier.testTag("app_filter_all"),
+            val filters = listOf(
+                AppFilterMode.ALL to R.string.filter_all,
+                AppFilterMode.ACTIVE to R.string.filter_active,
+                AppFilterMode.INSPECTED to R.string.filter_inspected,
+                AppFilterMode.BLOCKED to R.string.filter_blocked,
+                AppFilterMode.SYSTEM to R.string.filter_system,
             )
-            FilterChip(
-                selected = filterMode == AppFilterMode.ACTIVE,
-                onClick = { viewModel.setAppFilterMode(AppFilterMode.ACTIVE) },
-                label = { Text(stringResource(R.string.filter_active)) },
-                modifier = Modifier.testTag("app_filter_active"),
-            )
-            FilterChip(
-                selected = filterMode == AppFilterMode.INSPECTED,
-                onClick = { viewModel.setAppFilterMode(AppFilterMode.INSPECTED) },
-                label = { Text(stringResource(R.string.filter_inspected)) },
-                modifier = Modifier.testTag("app_filter_inspected"),
-            )
-            FilterChip(
-                selected = filterMode == AppFilterMode.BLOCKED,
-                onClick = { viewModel.setAppFilterMode(AppFilterMode.BLOCKED) },
-                label = { Text(stringResource(R.string.filter_blocked)) },
-                modifier = Modifier.testTag("app_filter_blocked"),
-            )
-            FilterChip(
-                selected = filterMode == AppFilterMode.SYSTEM,
-                onClick = { viewModel.setAppFilterMode(AppFilterMode.SYSTEM) },
-                label = { Text(stringResource(R.string.filter_system)) },
-                modifier = Modifier.testTag("app_filter_system"),
-            )
+            items(filters, key = { it.first.name }) { (mode, labelRes) ->
+                FilterChip(
+                    selected = filterMode == mode,
+                    onClick = { viewModel.setFilterMode(mode) },
+                    label = { Text(stringResource(labelRes)) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("apps_filter_${mode.name.lowercase()}"),
+                )
+            }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(SegmentedGap),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            itemsIndexed(rows, key = { _, it -> "${it.app.uid}:${it.app.packageName}" }) { index, row ->
-                val isBlocked = row.policy?.blockNetwork == true
-                val isInspecting = row.policy?.inspectHttps == true
-                val badge = when {
-                    isBlocked -> Icons.Outlined.Block
-                    isInspecting -> Icons.Outlined.LockOpen
-                    else -> null
-                }
-                TouchPointMenuBox(
-                    onClick = { onOpenAppDetail(row.app.uid) },
-                    modifier = Modifier
-                        .widthIn(max = 840.dp)
-                        .animatedRow(this)
-                        .testTag("app_card_${row.app.packageName}"),
-                    menuContent = { dismiss ->
-                        DropdownMenuItem(
-                            text = { Text(if (isBlocked) "Unblock Network" else "Block Network") },
-                            leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
-                            onClick = {
-                                viewModel.toggleAppNetworkBlock(row.app.uid, row.app.packageName)
-                                dismiss()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (isInspecting) "Disable HTTPS Inspection" else "Inspect HTTPS") },
-                            leadingIcon = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
-                            onClick = {
-                                viewModel.toggleAppHttpsInspect(row.app.uid, row.app.packageName)
-                                dismiss()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.cd_open_app)) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Launch, contentDescription = null) },
-                            onClick = {
-                                viewModel.launchApp(row.app.packageName)
-                                dismiss()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Inspect Details") },
-                            leadingIcon = { Icon(Icons.Outlined.Visibility, contentDescription = null) },
-                            onClick = {
-                                onOpenAppDetail(row.app.uid)
-                                dismiss()
-                            },
-                        )
-                    },
-                ) {
-                    SegmentedListItem(
-                        index = index,
-                        count = rows.size,
-                        headline = {
-                            Text(row.app.appName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        leadingContent = {
-                            BadgedAppAvatar(
-                                packageName = row.app.packageName,
-                                appName = row.app.appName,
-                                badgeIcon = badge,
-                                badgeWarning = isBlocked,
+        if (rows.isEmpty()) {
+            InlineEmptyMessage(
+                title = stringResource(R.string.apps_title),
+                body = stringResource(R.string.apps_select_detail_body),
+                icon = Icons.Outlined.Apps,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(SegmentedGap),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                itemsIndexed(rows, key = { _, r -> r.info.uid }) { idx, row ->
+                    val isBlocked = row.policy?.blockNetwork == true
+                    val isDeep = row.policy?.inspectHttps == true
+
+                    TouchPointMenuBox(
+                        onClick = { onOpenAppDetail(row.info.uid) },
+                        menuContent = { dismiss ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isBlocked) stringResource(R.string.action_unblock_app)
+                                        else stringResource(R.string.action_block_app)
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
+                                onClick = {
+                                    viewModel.toggleAppNetworkBlock(row.info.uid, row.info.packageName)
+                                    dismiss()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isDeep) stringResource(R.string.action_stop_deep)
+                                        else stringResource(R.string.action_deep_capture)
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
+                                onClick = {
+                                    viewModel.toggleAppHttpsInspect(row.info.uid, row.info.packageName)
+                                    dismiss()
+                                },
                             )
                         },
-                        supportingContent = {
-                            val domains = row.stats?.domainCount ?: 0
-                            val blocked = row.stats?.blockedCount ?: 0
-                            val summary = buildString {
-                                append(row.app.packageName)
-                                if (domains > 0) append(" • $domains hosts") else append(" • UID ${row.app.uid}")
-                                if (blocked > 0) append(" • $blocked blocked")
-                            }
-                            Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        trailingContent = {
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = "↑ ${formatBytes(row.stats?.bytesSent ?: 0L)}",
-                                    style = MonoCodeStyle,
-                                    color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .widthIn(max = 720.dp)
+                            .animatedRow(this),
+                    ) {
+                        SegmentedListItem(
+                            index = idx,
+                            count = rows.size,
+                            leadingContent = {
+                                AppIconAvatar(
+                                    packageName = row.info.packageName,
+                                    appName = row.info.appName,
+                                    size = 40.dp,
+                                    modifier = Modifier.sharedElementIfAvailable(
+                                        key = "app_icon_${row.info.uid}",
+                                        sharedTransitionScope = sharedTransitionScope,
+                                        animatedVisibilityScope = animatedVisibilityScope,
+                                    ),
                                 )
+                            },
+                            headline = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = row.info.appName,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .sharedElementIfAvailable(
+                                                key = "app_name_${row.info.uid}",
+                                                sharedTransitionScope = sharedTransitionScope,
+                                                animatedVisibilityScope = animatedVisibilityScope,
+                                            ),
+                                    )
+                                    if (isBlocked) {
+                                        SmallBadge(
+                                            text = stringResource(R.string.badge_blocked),
+                                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                    }
+                                    if (isDeep) {
+                                        SmallBadge(
+                                            text = stringResource(R.string.badge_mitm),
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                }
+                            },
+                            supportingContent = {
+                                val bgText = if (row.backgroundBytes > 0L) {
+                                    " • ${stringResource(R.string.label_bg_short, formatBytes(row.backgroundBytes))}"
+                                } else ""
                                 Text(
-                                    text = "↓ ${formatBytes(row.stats?.bytesReceived ?: 0L)}",
-                                    style = MonoCodeStyle,
-                                    color = MaterialTheme.colorScheme.secondary,
+                                    text = "${row.info.packageName}$bgText",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                            }
-                        },
-                    )
+                            },
+                            trailingContent = {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "↑ ${formatBytes(row.sentBytes)}",
+                                        style = TabularStatStyle,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "↓ ${formatBytes(row.recvBytes)}",
+                                        style = TabularStatStyle,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("apps_item_${row.info.uid}"),
+                        )
+                    }
                 }
             }
         }

@@ -1,5 +1,7 @@
 package com.example.ui.common
 
+import com.example.daemon.HttpHeaderEntry
+import com.example.data.local.ConnectionEventEntity
 import com.example.data.local.TrafficFlowEntity
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -27,7 +29,7 @@ fun formatBytes(bytes: Long): String {
         idx++
     }
     return if (idx == 0) {
-        "${bytes} B"
+        "$bytes B"
     } else {
         String.format(Locale.US, "%.1f %s", value, units[idx])
     }
@@ -36,6 +38,11 @@ fun formatBytes(bytes: Long): String {
 fun formatTimestamp(ms: Long): String {
     if (ms <= 0L) return "—"
     return SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date(ms))
+}
+
+fun formatDateTime(ms: Long): String {
+    if (ms <= 0L) return "—"
+    return SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(ms))
 }
 
 fun formatRelativeTime(ms: Long): String {
@@ -49,20 +56,43 @@ fun formatRelativeTime(ms: Long): String {
     }
 }
 
-fun parseHeadersMap(headersJson: String): Map<String, String> {
-    if (headersJson.isBlank()) return emptyMap()
+/**
+ * Parses headers from either v2 JSON array `[{"name":"Set-Cookie","value":"a=1"},...]`
+ * or legacy v1 JSON object `{"Host":"example.com"}`, preserving repeated headers.
+ */
+fun parseHeadersList(headersJson: String): List<Pair<String, String>> {
+    if (headersJson.isBlank()) return emptyList()
     return runCatching {
-        val obj = Json.parseToJsonElement(headersJson) as? JsonObject ?: return emptyMap()
-        obj.mapValues { (_, v) -> (v as? JsonPrimitive)?.content ?: v.toString() }
-    }.getOrDefault(emptyMap())
+        when (val elem = Json.parseToJsonElement(headersJson)) {
+            is JsonArray -> elem.mapNotNull { item ->
+                val obj = item as? JsonObject ?: return@mapNotNull null
+                val name = (obj["name"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+                val value = (obj["value"] as? JsonPrimitive)?.content ?: ""
+                name to value
+            }
+            is JsonObject -> elem.entries.map { (k, v) ->
+                k to ((v as? JsonPrimitive)?.content ?: v.toString())
+            }
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
+}
+
+fun encodeHeadersList(headers: List<Pair<String, String>>): String {
+    val entries = headers.map { HttpHeaderEntry(it.first, it.second) }
+    return Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(HttpHeaderEntry.serializer()), entries)
+}
+
+fun parseHeadersMap(headersJson: String): Map<String, String> {
+    val map = LinkedHashMap<String, String>()
+    for ((k, v) in parseHeadersList(headersJson)) {
+        map[k] = if (map.containsKey(k)) "${map[k]}; $v" else v
+    }
+    return map
 }
 
 fun encodeHeadersMap(headers: Map<String, String>): String {
-    return buildJsonObject {
-        for ((k, v) in headers) {
-            put(k, v)
-        }
-    }.toString()
+    return encodeHeadersList(headers.entries.map { it.key to it.value })
 }
 
 fun prettyPrintBody(body: String): String {
@@ -102,7 +132,7 @@ fun toHexDump(text: String): String {
     return sb.toString().trimEnd()
 }
 
-fun buildCurlCommand(flow: TrafficFlowEntity): String {
+fun buildCurlCommand(flow: TrafficFlowEntity, fullRequestBody: String = flow.requestBody): String {
     val portPart = if ((flow.scheme == "https" && flow.port == 443) || (flow.scheme == "http" && flow.port == 80)) {
         ""
     } else {
@@ -110,13 +140,13 @@ fun buildCurlCommand(flow: TrafficFlowEntity): String {
     }
     val url = "${flow.scheme}://${flow.host}$portPart${flow.path}"
     val sb = StringBuilder("curl -X ${flow.method} '${url.replace("'", "'\\''")}'")
-    val headers = parseHeadersMap(flow.requestHeadersJson)
+    val headers = parseHeadersList(flow.requestHeadersJson)
     for ((k, v) in headers) {
         if (k.startsWith(":") || k.equals("Content-Length", true)) continue
         sb.append(" \\\n  -H '${k.replace("'", "'\\''")}: ${v.replace("'", "'\\''")}'")
     }
-    if (flow.requestBody.isNotBlank() && !flow.requestBody.startsWith("[Binary")) {
-        sb.append(" \\\n  --data-raw '${flow.requestBody.replace("'", "'\\''")}'")
+    if (fullRequestBody.isNotBlank() && !fullRequestBody.startsWith("[Binary")) {
+        sb.append(" \\\n  --data-raw '${fullRequestBody.replace("'", "'\\''")}'")
     }
     return sb.toString()
 }
@@ -126,7 +156,7 @@ fun buildHarJson(flows: List<TrafficFlowEntity>): String {
         flows.map { f ->
             val portPart = if ((f.scheme == "https" && f.port == 443) || (f.scheme == "http" && f.port == 80)) "" else ":${f.port}"
             val reqHeaders = JsonArray(
-                parseHeadersMap(f.requestHeadersJson).map { (k, v) ->
+                parseHeadersList(f.requestHeadersJson).map { (k, v) ->
                     buildJsonObject {
                         put("name", k)
                         put("value", v)
@@ -134,7 +164,7 @@ fun buildHarJson(flows: List<TrafficFlowEntity>): String {
                 }
             )
             val resHeaders = JsonArray(
-                parseHeadersMap(f.responseHeadersJson).map { (k, v) ->
+                parseHeadersList(f.responseHeadersJson).map { (k, v) ->
                     buildJsonObject {
                         put("name", k)
                         put("value", v)
@@ -201,4 +231,58 @@ fun buildHarJson(flows: List<TrafficFlowEntity>): String {
         )
     }
     return prettyJson.encodeToString(JsonObject.serializer(), root)
+}
+
+fun buildCsvExport(
+    flows: List<TrafficFlowEntity>,
+    connections: List<ConnectionEventEntity> = emptyList(),
+): String {
+    val sb = StringBuilder()
+    sb.appendLine("timestamp,type,app,package,protocol,method,host,path,status,bytes_sent,bytes_received,encrypted,screen_on,pii_tags,blocked,reason")
+    fun esc(s: String): String = "\"${s.replace("\"", "\"\"")}\""
+    for (f in flows) {
+        sb.appendLine(
+            listOf(
+                f.timestamp.toString(),
+                "FLOW",
+                esc(f.appName),
+                esc(f.packageName),
+                esc(f.protocol),
+                esc(f.method),
+                esc(f.host),
+                esc(f.path),
+                f.statusCode.toString(),
+                f.bytesSent.toString(),
+                f.bytesReceived.toString(),
+                f.isEncrypted.toString(),
+                f.screenOn.toString(),
+                esc(f.piiTagsCsv),
+                (f.tlsStatus == "BLOCKED").toString(),
+                esc(f.tlsStatus),
+            ).joinToString(",")
+        )
+    }
+    for (c in connections) {
+        sb.appendLine(
+            listOf(
+                c.timestamp.toString(),
+                "CONN",
+                esc(c.appName),
+                esc(c.packageName),
+                esc(c.protocol),
+                "",
+                esc(c.domain.ifBlank { c.remoteIp }),
+                "",
+                "",
+                c.bytesSent.toString(),
+                c.bytesReceived.toString(),
+                c.isEncrypted.toString(),
+                c.screenOn.toString(),
+                "",
+                c.blocked.toString(),
+                esc(c.blockReason),
+            ).joinToString(",")
+        )
+    }
+    return sb.toString()
 }

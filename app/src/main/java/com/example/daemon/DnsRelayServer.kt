@@ -3,8 +3,13 @@ package com.example.daemon
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class BlockedDomainRule(
     val uid: Int,
@@ -17,8 +22,13 @@ class DnsRelayServer(
     private val onDnsObserved: (uid: Int, domain: String, resolvedIps: List<String>, blocked: Boolean) -> Unit,
 ) {
     private val running = AtomicBoolean(false)
-    private var socket: DatagramSocket? = null
+    private var ipv4Socket: DatagramSocket? = null
+    private var ipv6Socket: DatagramSocket? = null
     private val ipToDomain = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    var ipv6Bound: Boolean = false
+        private set
 
     @Volatile
     private var blockedRules: List<BlockedDomainRule> = emptyList()
@@ -29,6 +39,9 @@ class DnsRelayServer(
     @Volatile
     private var lastDnsProbeMs: Long = 0L
 
+    private val workerCounter = AtomicInteger(1)
+    private var workerPool: ThreadPoolExecutor? = null
+
     fun resolveHostForIp(ip: String): String? = ipToDomain[ip]
 
     fun updateBlockedDomains(rules: List<BlockedDomainRule>) {
@@ -38,10 +51,30 @@ class DnsRelayServer(
     fun start() {
         if (!running.compareAndSet(false, true)) return
         refreshSystemUpstreamDns()
+        workerPool = ThreadPoolExecutor(
+            2,
+            16,
+            30L,
+            TimeUnit.SECONDS,
+            ArrayBlockingQueue(256),
+            ThreadFactory { r -> Thread(r, "BigEye-DnsWorker-${workerCounter.getAndIncrement()}").apply { isDaemon = true } },
+            ThreadPoolExecutor.DiscardOldestPolicy(),
+        )
+
+        startListener("127.0.0.1", "BigEye-DnsServer-v4") { srv ->
+            ipv4Socket = srv
+        }
+        startListener("::1", "BigEye-DnsServer-v6") { srv ->
+            ipv6Socket = srv
+            ipv6Bound = true
+        }
+    }
+
+    private fun startListener(bindHost: String, threadName: String, onBound: (DatagramSocket) -> Unit) {
         Thread({
             runCatching {
-                val srv = DatagramSocket(port, InetAddress.getByName("127.0.0.1"))
-                socket = srv
+                val srv = DatagramSocket(port, InetAddress.getByName(bindHost))
+                onBound(srv)
                 val buf = ByteArray(4096)
                 while (running.get() && !srv.isClosed) {
                     val pkt = DatagramPacket(buf, buf.size)
@@ -49,18 +82,23 @@ class DnsRelayServer(
                     val queryData = pkt.data.copyOfRange(0, pkt.length)
                     val clientAddress = pkt.address
                     val clientPort = pkt.port
-                    Thread({
+                    workerPool?.execute {
                         handleQuery(srv, queryData, clientAddress, clientPort)
-                    }, "BigEye-DnsWorker").start()
+                    }
                 }
             }
-        }, "BigEye-DnsServer").start()
+        }, threadName).start()
     }
 
     fun stop() {
         running.set(false)
-        runCatching { socket?.close() }
-        socket = null
+        ipv6Bound = false
+        runCatching { ipv4Socket?.close() }
+        runCatching { ipv6Socket?.close() }
+        ipv4Socket = null
+        ipv6Socket = null
+        runCatching { workerPool?.shutdownNow() }
+        workerPool = null
     }
 
     private fun handleQuery(
@@ -96,7 +134,7 @@ class DnsRelayServer(
         }
     }
 
-    private fun isDomainBlockedForUid(uid: Int, domain: String): Boolean {
+    internal fun isDomainBlockedForUid(uid: Int, domain: String): Boolean {
         val clean = domain.lowercase().trimEnd('.')
         return blockedRules.any { rule ->
             if (rule.uid != uid) return@any false

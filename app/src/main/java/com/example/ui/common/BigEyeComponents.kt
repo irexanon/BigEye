@@ -151,3 +151,22 @@ fun SmallBadge(
         )
     }
 }
+
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.sharedElementIfAvailable(
+    key: String,
+    sharedTransitionScope: androidx.compose.animation.SharedTransitionScope?,
+    animatedVisibilityScope: androidx.compose.animation.AnimatedVisibilityScope?,
+): Modifier {
+    if (sharedTransitionScope == null || animatedVisibilityScope == null) return this
+    return this.then(
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                rememberSharedContentState(key = key),
+                animatedVisibilityScope = animatedVisibilityScope,
+            )
+        }
+    )
+}
+

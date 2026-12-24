@@ -222,24 +222,115 @@ class DynamicCertManager(
             return parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
         }
 
+        /**
+         * Strictly validates that the certificate chain starts at a valid non-CA leaf certificate
+         * (index 0) and cryptographically chains up to [caCert], verifying signatures, validity
+         * windows, intermediate CA constraints, and optional hostname SAN/CN matching.
+         *
+         * Rejects forged chains that merely append [caCert] onto an untrusted leaf.
+         */
         fun isChainSignedByCa(
             chain: List<X509Certificate>,
             caCert: X509Certificate?,
+            expectedHost: String? = null,
+            now: Date = Date(),
         ): Boolean {
             if (caCert == null || chain.isEmpty()) return false
-            for (cert in chain) {
-                if (cert.encoded.contentEquals(caCert.encoded)) return true
-                val matchesIssuer = cert.issuerX500Principal == caCert.subjectX500Principal
-                if (matchesIssuer) {
-                    val sigOk = runCatching {
-                        cert.checkValidity()
-                        cert.verify(caCert.publicKey)
+
+            val caValid = runCatching {
+                caCert.checkValidity(now)
+                caCert.basicConstraints >= 0
+            }.getOrDefault(false)
+            if (!caValid) return false
+
+            val leaf = chain[0]
+            // Leaf MUST be in position 0 and MUST NOT itself be a CA certificate
+            if (leaf.encoded.contentEquals(caCert.encoded)) return false
+            if (leaf.basicConstraints >= 0) return false
+
+            // Leaf validity check
+            val leafDateValid = runCatching {
+                leaf.checkValidity(now)
+                true
+            }.getOrDefault(false)
+            if (!leafDateValid) return false
+
+            // Optional hostname check (SAN dNSName / iPAddress or CN fallback)
+            if (!expectedHost.isNullOrBlank() && !matchesHostname(leaf, expectedHost)) {
+                return false
+            }
+
+            // Walk the cryptographic signature path strictly from leaf (index 0) up to caCert
+            var current = leaf
+            val visited = HashSet<String>()
+            for (depth in 0 until chain.size) {
+                val fp = current.serialNumber.toString() + ":" + current.subjectX500Principal.name
+                if (!visited.add(fp)) return false
+
+                // Direct check: is `current` directly signed by our trusted BigEye CA?
+                if (current.issuerX500Principal == caCert.subjectX500Principal) {
+                    val verifiedByCa = runCatching {
+                        current.verify(caCert.publicKey)
                         true
                     }.getOrDefault(false)
-                    if (sigOk) return true
+                    if (verifiedByCa) return true
                 }
+
+                // Otherwise, step up to the next certificate in the chain (must be a valid CA)
+                val next = chain.getOrNull(depth + 1) ?: return false
+                if (next.encoded.contentEquals(caCert.encoded)) {
+                    // Already checked direct signature by caCert above; if that failed, chain is forged!
+                    return false
+                }
+                val nextValidIntermediate = runCatching {
+                    next.checkValidity(now)
+                    next.basicConstraints >= 0 &&
+                        current.issuerX500Principal == next.subjectX500Principal &&
+                        run {
+                            current.verify(next.publicKey)
+                            true
+                        }
+                }.getOrDefault(false)
+                if (!nextValidIntermediate) return false
+                current = next
             }
             return false
+        }
+
+        fun matchesHostname(cert: X509Certificate, host: String): Boolean {
+            val cleanHost = host.trim().lowercase().trimEnd('.')
+            if (cleanHost.isEmpty()) return false
+            val isIp = isIpLiteral(cleanHost)
+
+            val sans = runCatching { cert.subjectAlternativeNames }.getOrNull()
+            if (sans != null && sans.isNotEmpty()) {
+                for (entry in sans) {
+                    if (entry.size < 2) continue
+                    val type = entry[0] as? Int ?: continue
+                    val value = (entry[1] as? String)?.trim()?.lowercase()?.trimEnd('.') ?: continue
+                    if (isIp && type == 7 && value == cleanHost) return true
+                    if (!isIp && type == 2 && matchDnsPattern(value, cleanHost)) return true
+                }
+                return false
+            }
+
+            // RFC 2818 fallback to Subject CN only when no SAN extension is present
+            val cn = runCatching {
+                val x500 = X500Name.getInstance(cert.subjectX500Principal.encoded)
+                val rdns = x500.getRDNs(org.bouncycastle.asn1.x500.style.BCStyle.CN)
+                rdns.firstOrNull()?.first?.value?.toString()?.trim()?.lowercase()?.trimEnd('.')
+            }.getOrNull() ?: return false
+            return if (isIp) cn == cleanHost else matchDnsPattern(cn, cleanHost)
+        }
+
+        private fun matchDnsPattern(pattern: String, host: String): Boolean {
+            if (pattern == host) return true
+            if (!pattern.startsWith("*.")) return false
+            val suffix = pattern.substring(1) // ".example.com"
+            if (!host.endsWith(suffix)) return false
+            val prefix = host.removeSuffix(suffix)
+            // Single-label wildcard only (RFC 6125): no dots in matched prefix
+            return prefix.isNotEmpty() && !prefix.contains('.')
         }
     }
 }
