@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -62,6 +63,7 @@ import com.example.data.local.TrafficFlowEntity
 import com.example.privacy.PiiDetector
 import com.example.ui.common.AlertContainerShape
 import com.example.ui.common.BigEyeFlexibleTopBar
+import com.example.ui.common.BigEyeMotion
 import com.example.ui.common.BigEyeSearchBar
 import com.example.ui.common.ConnectedButtonGroup
 import com.example.ui.common.ExpressiveShapeKind
@@ -79,7 +81,6 @@ import com.example.ui.common.formatDateTime
 import com.example.ui.common.parseHeadersList
 import com.example.ui.common.prettyPrintBody
 import com.example.ui.common.toHexDump
-import com.example.ui.theme.HeroTotalStyle
 import com.example.ui.theme.MonoCodeStyle
 import com.example.ui.theme.TabularStatStyle
 import com.example.ui.viewmodel.FlowDetailViewModel
@@ -276,9 +277,9 @@ fun FlowDetailContent(
                         ) {
                             Text(
                                 text = stringResource(R.string.flow_hero_sent, formatBytes(flow.bytesSent)),
-                                style = HeroTotalStyle,
+                                style = MaterialTheme.typography.displayMedium,
                                 color = MaterialTheme.colorScheme.tertiary,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .weight(1f)
@@ -535,7 +536,8 @@ fun FlowDetailContent(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .widthIn(max = 720.dp),
+                                .widthIn(max = 720.dp)
+                                .animateContentSize(BigEyeMotion.spatialSpec()),
                         ) {
                             SelectionContainer {
                                 Text(
@@ -579,6 +581,7 @@ fun FlowDetailContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 720.dp)
+                                .animateContentSize(BigEyeMotion.spatialSpec())
                                 .testTag("flow_payload_box"),
                         ) {
                             SelectionContainer {

@@ -2,6 +2,13 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -57,6 +64,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -65,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.root.RootStatus
 import com.example.ui.common.BigEyeFlexibleTopBar
+import com.example.ui.common.BigEyeMotion
 import com.example.ui.common.ExpressiveShapeKind
 import com.example.ui.common.Reveal
 import com.example.ui.common.SectionHeader
@@ -175,8 +185,13 @@ fun FirstLaunchGuideScreen(
                 .padding(padding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            val animatedProgress by animateFloatAsState(
+                targetValue = (step + 1) / 3f,
+                animationSpec = BigEyeMotion.spatialSpec(),
+                label = "onboardingProgress",
+            )
             LinearProgressIndicator(
-                progress = { (step + 1) / 3f },
+                progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 720.dp)
@@ -185,6 +200,18 @@ fun FirstLaunchGuideScreen(
 
             AnimatedContent(
                 targetState = step,
+                transitionSpec = {
+                    val forward = targetState >= initialState
+                    val slideIn = slideInHorizontally(BigEyeMotion.spatialSpec<IntOffset>()) { w ->
+                        if (forward) w / 3 else -w / 3
+                    } + fadeIn(BigEyeMotion.effectsSpec())
+                    val slideOut = slideOutHorizontally(BigEyeMotion.fastSpatialSpec<IntOffset>()) { w ->
+                        if (forward) -w / 4 else w / 4
+                    } + fadeOut(BigEyeMotion.fastEffectsSpec())
+                    slideIn togetherWith slideOut using SizeTransform(clip = false) { _, _ ->
+                        BigEyeMotion.spatialSpec<IntSize>()
+                    }
+                },
                 label = "onboardingStep",
                 modifier = Modifier.fillMaxSize(),
             ) { currentStep ->

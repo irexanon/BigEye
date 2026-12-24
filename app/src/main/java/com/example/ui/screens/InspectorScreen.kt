@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -49,6 +56,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -60,6 +69,7 @@ import com.example.data.prefs.FeatureGuideId
 import com.example.privacy.PiiDetector
 import com.example.ui.common.AlertContainerShape
 import com.example.ui.common.AppIconAvatar
+import com.example.ui.common.BigEyeMotion
 import com.example.ui.common.BigEyeTopSearchHeader
 import com.example.ui.common.ConnectedButtonGroup
 import com.example.ui.common.ExpressiveShapeKind
@@ -156,8 +166,26 @@ fun InspectorScreen(
                 .align(Alignment.CenterHorizontally),
         )
 
-        when (subTab) {
+        AnimatedContent(
+            targetState = subTab,
+            transitionSpec = {
+                val forward = targetState.ordinal >= initialState.ordinal
+                val slideIn = slideInHorizontally(BigEyeMotion.spatialSpec<IntOffset>()) { w ->
+                    if (forward) w / 4 else -w / 4
+                } + fadeIn(BigEyeMotion.effectsSpec())
+                val slideOut = slideOutHorizontally(BigEyeMotion.fastSpatialSpec<IntOffset>()) { w ->
+                    if (forward) -w / 5 else w / 5
+                } + fadeOut(BigEyeMotion.fastEffectsSpec())
+                slideIn togetherWith slideOut using SizeTransform(clip = false) { _, _ -> BigEyeMotion.spatialSpec<IntSize>() }
+            },
+            label = "inspectorSubTab",
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) { currentSubTab ->
+        when (currentSubTab) {
             InspectorSubTab.FLOWS -> {
+                Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -309,6 +337,7 @@ fun InspectorScreen(
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -636,6 +665,7 @@ fun InspectorScreen(
                     }
                 }
             }
+        }
         }
     }
 

@@ -5,6 +5,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -26,6 +28,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +88,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +106,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -276,8 +282,8 @@ fun BigEyeLoadingIndicator(modifier: Modifier = Modifier) {
 }
 
 /**
- * Connected button group with 24dp outer pill ends and 4dp inner joints (2dp gap).
- * Every button preserves >= 48dp minimum touch target height.
+ * Expressive connected button group: unselected joints stay 4dp while the active option
+ * springs wider and morphs into a 24dp pill with smooth color interpolation.
  */
 @Composable
 fun <T> ConnectedButtonGroup(
@@ -288,31 +294,71 @@ fun <T> ConnectedButtonGroup(
     testTagPrefix: String = "connected_btn",
 ) {
     val haptic = LocalHapticFeedback.current
+    val animEnabled = rememberAnimationsEnabled()
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEachIndexed { idx, (value, label) ->
             val isSelected = value == selected
+            val interactionSource = remember { MutableInteractionSource() }
+            val pressed by interactionSource.collectIsPressedAsState()
+
+            val startCorner by animateDpAsState(
+                targetValue = if (idx == 0 || isSelected) 24.dp else 4.dp,
+                animationSpec = BigEyeMotion.spatialSpec(),
+                label = "btnStartCorner_$idx",
+            )
+            val endCorner by animateDpAsState(
+                targetValue = if (idx == options.lastIndex || isSelected) 24.dp else 4.dp,
+                animationSpec = BigEyeMotion.spatialSpec(),
+                label = "btnEndCorner_$idx",
+            )
+            val weight by animateFloatAsState(
+                targetValue = if (isSelected && options.size > 1) 1.22f else 1f,
+                animationSpec = BigEyeMotion.spatialSpec(),
+                label = "btnWeight_$idx",
+            )
+            val pressScale by animateFloatAsState(
+                targetValue = if (pressed && animEnabled) 0.96f else 1f,
+                animationSpec = BigEyeMotion.fastSpatialSpec(),
+                label = "btnScale_$idx",
+            )
+            val bgColor by animateColorAsState(
+                targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                animationSpec = BigEyeMotion.effectsSpec(),
+                label = "btnBg_$idx",
+            )
+            val fgColor by animateColorAsState(
+                targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                animationSpec = BigEyeMotion.effectsSpec(),
+                label = "btnFg_$idx",
+            )
+
             val shape = RoundedCornerShape(
-                topStart = if (idx == 0) 24.dp else 4.dp,
-                bottomStart = if (idx == 0) 24.dp else 4.dp,
-                topEnd = if (idx == options.lastIndex) 24.dp else 4.dp,
-                bottomEnd = if (idx == options.lastIndex) 24.dp else 4.dp,
+                topStart = startCorner,
+                bottomStart = startCorner,
+                topEnd = endCorner,
+                bottomEnd = endCorner,
             )
             Surface(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSelect(value)
                 },
+                interactionSource = interactionSource,
                 shape = shape,
-                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = bgColor,
+                contentColor = fgColor,
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(weight)
                     .heightIn(min = 48.dp)
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                    }
                     .testTag("${testTagPrefix}_$idx"),
             ) {
                 Box(
@@ -434,8 +480,13 @@ fun WavyCaptureBar(
     }
 
     val total = (sentBytes + receivedBytes).coerceAtLeast(1L)
-    val sentFraction = if (sentBytes + receivedBytes == 0L) 0.5f
+    val rawSentFraction = if (sentBytes + receivedBytes == 0L) 0.5f
     else (sentBytes.toFloat() / total.toFloat()).coerceIn(0.06f, 0.94f)
+    val sentFraction by animateFloatAsState(
+        targetValue = rawSentFraction,
+        animationSpec = BigEyeMotion.spatialSpec(),
+        label = "wavySplitFraction",
+    )
     val sentColor = MaterialTheme.colorScheme.tertiary
     val recvColor = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -509,17 +560,31 @@ fun MorphingCaptureFab(
     containerColor: Color = if (isPausedOrStopped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiaryContainer,
     contentColor: Color = if (isPausedOrStopped) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onTertiaryContainer,
 ) {
+    val animEnabled = rememberAnimationsEnabled()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val corner by animateDpAsState(
         targetValue = if (isPausedOrStopped) 28.dp else 16.dp,
         animationSpec = BigEyeMotion.spatialSpec(),
         label = "fabMorphCorner",
     )
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && animEnabled) 0.93f else 1f,
+        animationSpec = BigEyeMotion.fastSpatialSpec(),
+        label = "fabPressScale",
+    )
     FloatingActionButton(
         onClick = onClick,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(corner),
         containerColor = containerColor,
         contentColor = contentColor,
-        modifier = modifier.size(64.dp),
+        modifier = modifier
+            .size(64.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            },
     ) {
         Icon(
             imageVector = icon,
@@ -691,9 +756,14 @@ fun BigEyeSearchBar(
 }
 
 @Composable
-fun animatedSegmentShape(index: Int, count: Int, isExpanded: Boolean = false): Shape {
-    val outer = 24.dp
-    val inner = 4.dp
+fun animatedSegmentShape(
+    index: Int,
+    count: Int,
+    isExpanded: Boolean = false,
+    isPressed: Boolean = false,
+): Shape {
+    val outer = if (isPressed) 18.dp else 24.dp
+    val inner = if (isPressed) 14.dp else 4.dp
     val topRadius by animateDpAsState(
         targetValue = if (index == 0 || isExpanded) outer else inner,
         animationSpec = BigEyeMotion.fastSpatialSpec(),
@@ -725,13 +795,32 @@ fun SegmentedListItem(
     supportingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
-    val shape = animatedSegmentShape(index, count, isExpanded)
+    val animEnabled = rememberAnimationsEnabled()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && animEnabled && (onClick != null || onLongClick != null)) 0.985f else 1f,
+        animationSpec = BigEyeMotion.fastSpatialSpec(),
+        label = "segmentScale",
+    )
+    val shape = animatedSegmentShape(
+        index = index,
+        count = count,
+        isExpanded = isExpanded,
+        isPressed = pressed && animEnabled && (onClick != null || onLongClick != null),
+    )
     val itemMod = modifier
         .fillMaxWidth()
+        .graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        }
         .clip(shape)
         .let {
             if (onClick != null || onLongClick != null) {
                 it.combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(),
                     onClick = { onClick?.invoke() },
                     onLongClick = onLongClick,
                 )
@@ -762,16 +851,32 @@ fun TouchPointMenuBox(
     content: @Composable () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var isPressed by remember { mutableStateOf(false) }
     var tapOffset by remember { mutableStateOf(Offset.Zero) }
     var boxHeightPx by remember { mutableStateOf(0) }
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+    val animEnabled = rememberAnimationsEnabled()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && animEnabled) 0.985f else 1f,
+        animationSpec = BigEyeMotion.fastSpatialSpec(),
+        label = "touchMenuScale",
+    )
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .onSizeChanged { boxHeightPx = it.height }
             .pointerInput(onClick) {
                 detectTapGestures(
+                    onPress = {
+                        isPressed = true
+                        tryAwaitRelease()
+                        isPressed = false
+                    },
                     onTap = { onClick() },
                     onLongPress = { offset ->
                         tapOffset = offset
@@ -811,13 +916,27 @@ fun SegmentedSwitchRow(
     showThumbIcon: Boolean = true,
 ) {
     val haptic = LocalHapticFeedback.current
-    val shape = animatedSegmentShape(index, count)
+    val animEnabled = rememberAnimationsEnabled()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && animEnabled) 0.985f else 1f,
+        animationSpec = BigEyeMotion.fastSpatialSpec(),
+        label = "switchRowScale",
+    )
+    val shape = animatedSegmentShape(index = index, count = count, isPressed = pressed && animEnabled)
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(shape)
             .toggleable(
                 value = checked,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
                 role = Role.Switch,
                 onValueChange = { next ->
                     haptic.performHapticFeedback(
@@ -1179,6 +1298,16 @@ fun ExpressiveActivityChart(
     val bandColor = colors.secondaryContainer
     val axisColor = colors.outlineVariant
     val haptic = LocalHapticFeedback.current
+    val animEnabled = rememberAnimationsEnabled()
+
+    val entrance = remember { Animatable(if (animEnabled) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (animEnabled) {
+            entrance.animateTo(1f, animationSpec = BigEyeMotion.spatialSpec())
+        } else {
+            entrance.snapTo(1f)
+        }
+    }
 
     val faded by animateFloatAsState(
         targetValue = if (selectedIndex != null) 0.28f else 1f,
@@ -1188,6 +1317,21 @@ fun ExpressiveActivityChart(
 
     val maxBytes = remember(buckets) {
         buckets.maxOfOrNull { it.sentBytes + it.receivedBytes }?.coerceAtLeast(1L) ?: 1L
+    }
+    val animProgress = List(buckets.size) { idx ->
+        val rxTarget = buckets[idx].receivedBytes.toFloat() / maxBytes.toFloat()
+        val txTarget = buckets[idx].sentBytes.toFloat() / maxBytes.toFloat()
+        val rxFrac by animateFloatAsState(
+            targetValue = rxTarget * entrance.value,
+            animationSpec = BigEyeMotion.spatialSpec(),
+            label = "chartRx_$idx",
+        )
+        val txFrac by animateFloatAsState(
+            targetValue = txTarget * entrance.value,
+            animationSpec = BigEyeMotion.spatialSpec(),
+            label = "chartTx_$idx",
+        )
+        rxFrac to txFrac
     }
     val hasAnyBlocked = remember(buckets) { buckets.any { it.blockedCount > 0 } }
     val peakBucket = remember(buckets) {
@@ -1224,9 +1368,9 @@ fun ExpressiveActivityChart(
         ) {
             drawStackedBars(
                 buckets = buckets,
+                animatedRatios = animProgress,
                 selectedIndex = selectedIndex,
                 fadedAlpha = faded,
-                maxBytes = maxBytes,
                 rxColor = rxColor,
                 txColor = txColor,
                 blockedColor = blockedColor,
@@ -1266,9 +1410,9 @@ fun ExpressiveActivityChart(
 
 private fun DrawScope.drawStackedBars(
     buckets: List<ActivityBucketUi>,
+    animatedRatios: List<Pair<Float, Float>>,
     selectedIndex: Int?,
     fadedAlpha: Float,
-    maxBytes: Long,
     rxColor: Color,
     txColor: Color,
     blockedColor: Color,
@@ -1292,11 +1436,13 @@ private fun DrawScope.drawStackedBars(
             )
         }
         val alpha = if (selectedIndex == null || chosen) 1f else fadedAlpha
-        val rxHeight = (bucket.receivedBytes.toFloat() / maxBytes.toFloat()) * (size.height - 8.dp.toPx())
-        val txHeight = (bucket.sentBytes.toFloat() / maxBytes.toFloat()) * (size.height - 8.dp.toPx())
+        val (rxRatio, txRatio) = animatedRatios.getOrElse(idx) { 0f to 0f }
+        val usableH = (size.height - 8.dp.toPx()).coerceAtLeast(4f)
+        val rxHeight = rxRatio * usableH
+        val txHeight = txRatio * usableH
 
         var stackTop = size.height
-        if (rxHeight > 0f) {
+        if (rxHeight > 0f && bucket.receivedBytes > 0L) {
             val h = rxHeight.coerceAtLeast(4.dp.toPx())
             stackTop -= h
             drawRoundRect(
@@ -1307,7 +1453,7 @@ private fun DrawScope.drawStackedBars(
                 alpha = alpha,
             )
         }
-        if (txHeight > 0f) {
+        if (txHeight > 0f && bucket.sentBytes > 0L) {
             val h = txHeight.coerceAtLeast(4.dp.toPx())
             if (stackTop < size.height) stackTop -= 2.dp.toPx()
             stackTop = (stackTop - h).coerceAtLeast(0f)

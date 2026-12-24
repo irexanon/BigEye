@@ -3,6 +3,12 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +64,7 @@ import com.example.root.RootStatus
 import com.example.ui.common.ActivityBucketUi
 import com.example.ui.common.AlertContainerShape
 import com.example.ui.common.AppIconAvatar
+import com.example.ui.common.BigEyeMotion
 import com.example.ui.common.BigEyeTopSearchHeader
 import com.example.ui.common.ConnectedButtonGroup
 import com.example.ui.common.ExpressiveActivityChart
@@ -72,8 +80,10 @@ import com.example.ui.common.WavyCaptureBar
 import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.common.formatRelativeTime
+import com.example.ui.common.rememberAnimationsEnabled
 import com.example.ui.common.sharedElementIfAvailable
 import com.example.ui.theme.HeroTotalStyle
+import com.example.ui.theme.RowStatStyle
 import com.example.ui.theme.TabularStatStyle
 import com.example.ui.viewmodel.ConnectionFilterChip
 import com.example.ui.viewmodel.OverviewUiState
@@ -538,6 +548,21 @@ private fun OverviewStatusBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f),
         ) {
+            val animEnabled = rememberAnimationsEnabled()
+            val dotScale = if (running && rootStatus != RootStatus.DENIED && animEnabled) {
+                val pulse = rememberInfiniteTransition(label = "overviewStatusPulse")
+                pulse.animateFloat(
+                    initialValue = 0.85f,
+                    targetValue = 1.25f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1000),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "overviewDotScale",
+                ).value
+            } else {
+                1f
+            }
             Surface(
                 shape = CircleShape,
                 color = when {
@@ -545,7 +570,12 @@ private fun OverviewStatusBar(
                     running -> MaterialTheme.colorScheme.primary
                     else -> MaterialTheme.colorScheme.outline
                 },
-                modifier = Modifier.size(10.dp),
+                modifier = Modifier
+                    .size(10.dp)
+                    .graphicsLayer {
+                        scaleX = dotScale
+                        scaleY = dotScale
+                    },
             ) {}
             Text(
                 text = statusText,
@@ -626,7 +656,9 @@ private fun OverviewHeroCard(
         modifier = modifier.padding(vertical = 6.dp),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier
+                .padding(20.dp)
+                .animateContentSize(BigEyeMotion.spatialSpec()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -846,13 +878,13 @@ private fun TopAppOverviewRow(
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = "↑ ${formatBytes(app.bytesSent)}",
-                    style = TabularStatStyle,
+                    style = RowStatStyle,
                     color = MaterialTheme.colorScheme.tertiary,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = "↓ ${formatBytes(app.bytesReceived)}",
-                    style = TabularStatStyle,
+                    style = RowStatStyle,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }

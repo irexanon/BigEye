@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
@@ -40,6 +41,8 @@ import com.example.ui.screens.RulesAndSetupContent
 import com.example.ui.screens.SettingsContent
 import com.example.ui.screens.SetupContent
 import com.example.ui.theme.BigEyeTheme
+import com.example.ui.theme.RowStatStyle
+import com.example.ui.theme.TabularStatStyle
 import com.example.ui.viewmodel.OverviewUiState
 import com.example.ui.viewmodel.ReplayResultState
 import com.example.ui.viewmodel.RulesAndSetupUiState
@@ -48,6 +51,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -354,25 +358,35 @@ class ExampleRobolectricTest {
     fun `Emerald light and dark themes expose exact palette tokens`() {
         var lightPrimary: Color? = null
         var lightBg: Color? = null
+        var lightCardSurface: Color? = null
         var darkPrimary: Color? = null
         var darkBg: Color? = null
+        var darkCardSurface: Color? = null
 
         composeRule.setContent {
             BigEyeTheme(themeMode = ThemeMode.LIGHT, useDynamicColor = false) {
                 lightPrimary = MaterialTheme.colorScheme.primary
                 lightBg = MaterialTheme.colorScheme.background
+                lightCardSurface = MaterialTheme.colorScheme.surfaceContainerLow
             }
             BigEyeTheme(themeMode = ThemeMode.DARK, useDynamicColor = false) {
                 darkPrimary = MaterialTheme.colorScheme.primary
                 darkBg = MaterialTheme.colorScheme.background
+                darkCardSurface = MaterialTheme.colorScheme.surfaceContainerLow
             }
         }
         composeRule.waitForIdle()
 
         assertEquals(Color(0xFF237A2D), lightPrimary)
         assertEquals(Color(0xFFF6F8F6), lightBg)
+        assertNotEquals("Light cards must contrast with background", lightBg, lightCardSurface)
         assertEquals(Color(0xFF5EAF62), darkPrimary)
         assertEquals(Color(0xFF1A1C19), darkBg)
+        assertTrue(
+            "Dark cards must be lighter than dark background",
+            darkCardSurface!!.luminance() > darkBg!!.luminance(),
+        )
+        assertTrue(RowStatStyle.fontSize < TabularStatStyle.fontSize)
     }
 
     @Test
@@ -499,9 +513,10 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_open_setup_row").assertIsDisplayed()
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_ports_row"))
         composeRule.onNodeWithTag("settings_ports_row").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_open_setup_row"))
+        composeRule.onNodeWithTag("settings_open_setup_row").assertIsDisplayed()
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_reset_guides_row"))
         composeRule.onNodeWithTag("settings_reset_guides_row").assertIsDisplayed().performClick()
         assertTrue(resetClicked)

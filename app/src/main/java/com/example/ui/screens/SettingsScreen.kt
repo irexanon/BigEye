@@ -43,7 +43,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -59,14 +58,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.prefs.FeatureGuideId
 import com.example.data.prefs.ThemeMode
-import com.example.ui.common.AlertContainerShape
 import com.example.ui.common.BigEyeFlexibleTopBar
 import com.example.ui.common.FeatureGuideSheet
 import com.example.ui.common.SectionHeader
@@ -199,26 +196,11 @@ fun SettingsContent(
                 ) {
                     LazyColumn(
                         modifier = Modifier
-                            .weight(0.52f)
+                            .weight(0.5f)
                             .fillMaxHeight(),
                         contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
                         verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     ) {
-                        item(key = "setup_safety_header") {
-                            SectionHeader(title = stringResource(R.string.section_setup_and_safety))
-                        }
-                        item(key = "setup_safety_group") {
-                            SettingsSetupSafetyColumn(
-                                caStatus = caStatus,
-                                xposedStatus = xposedStatus,
-                                onOpenSetup = onOpenSetup,
-                                onOpenRules = onOpenRules,
-                                onShowPanicConfirm = { showPanicConfirm = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp),
-                            )
-                        }
                         item(key = "env_header") {
                             SectionHeader(title = stringResource(R.string.section_environment_settings))
                         }
@@ -228,7 +210,6 @@ fun SettingsContent(
                                 onSetPassiveDnsMonitor = onSetPassiveDnsMonitor,
                                 onSetPcapCaptureEnabled = handlePcapToggle,
                                 onSetBootDaemonEnabled = handleBootToggle,
-                                onSetAutoInstallCa = onSetAutoInstallCa,
                                 onShowPortsDialog = { showPortsDialog = true },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -244,6 +225,22 @@ fun SettingsContent(
                                 onShowThemeDialog = { showThemeDialog = true },
                                 onSetUseDynamicColor = onSetUseDynamicColor,
                                 onSetShowSystemApps = onSetShowSystemApps,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                            )
+                        }
+                        item(key = "certs_rules_header") {
+                            SectionHeader(title = stringResource(R.string.section_certificates_rules))
+                        }
+                        item(key = "certs_rules_group") {
+                            SettingsCertificatesAndRulesColumn(
+                                prefs = prefs,
+                                caStatus = caStatus,
+                                xposedStatus = xposedStatus,
+                                onOpenSetup = onOpenSetup,
+                                onSetAutoInstallCa = onSetAutoInstallCa,
+                                onOpenRules = onOpenRules,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -251,21 +248,19 @@ fun SettingsContent(
 
                     LazyColumn(
                         modifier = Modifier
-                            .weight(0.48f)
+                            .weight(0.5f)
                             .fillMaxHeight(),
                         contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
                         verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     ) {
-                        item(key = "data_header") {
-                            SectionHeader(title = stringResource(R.string.section_data))
+                        item(key = "data_guides_header") {
+                            SectionHeader(title = stringResource(R.string.section_data_help))
                         }
-                        item(key = "data_group") {
-                            SettingsDataColumn(
+                        item(key = "data_guides_group") {
+                            SettingsDataAndGuidesColumn(
                                 retentionDays = prefs.retentionDays,
                                 onShowRetentionDialog = { showRetentionDialog = true },
                                 onExportDiagnosticLogs = onExportDiagnosticLogs,
-                                onShowClearConfirm = { showClearConfirm = true },
-                                onShowDeleteCaConfirm = { showDeleteCaConfirm = true },
                                 onReopenOnboarding = onReopenOnboarding,
                                 onResetFeatureGuides = onResetFeatureGuides,
                                 modifier = Modifier
@@ -273,8 +268,16 @@ fun SettingsContent(
                                     .padding(bottom = 8.dp),
                             )
                         }
-                        item(key = "uninstall_note") {
-                            SettingsUninstallCard(modifier = Modifier.fillMaxWidth())
+                        item(key = "safety_about_header") {
+                            SectionHeader(title = stringResource(R.string.section_safety_about))
+                        }
+                        item(key = "safety_about_group") {
+                            SettingsSafetyAndAboutColumn(
+                                onShowPanicConfirm = { showPanicConfirm = true },
+                                onShowClearConfirm = { showClearConfirm = true },
+                                onShowDeleteCaConfirm = { showDeleteCaConfirm = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
@@ -285,41 +288,18 @@ fun SettingsContent(
                     verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    item(key = "setup_safety_header") {
-                        SectionHeader(
-                            title = stringResource(R.string.section_setup_and_safety),
-                            modifier = Modifier.widthIn(max = 720.dp),
-                        )
-                    }
-
-                    item(key = "setup_safety_group") {
-                        SettingsSetupSafetyColumn(
-                            caStatus = caStatus,
-                            xposedStatus = xposedStatus,
-                            onOpenSetup = onOpenSetup,
-                            onOpenRules = onOpenRules,
-                            onShowPanicConfirm = { showPanicConfirm = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = 720.dp)
-                                .padding(bottom = 8.dp),
-                        )
-                    }
-
                     item(key = "env_header") {
                         SectionHeader(
                             title = stringResource(R.string.section_environment_settings),
                             modifier = Modifier.widthIn(max = 720.dp),
                         )
                     }
-
                     item(key = "env_group") {
                         SettingsMonitoringColumn(
                             prefs = prefs,
                             onSetPassiveDnsMonitor = onSetPassiveDnsMonitor,
                             onSetPcapCaptureEnabled = handlePcapToggle,
                             onSetBootDaemonEnabled = handleBootToggle,
-                            onSetAutoInstallCa = onSetAutoInstallCa,
                             onShowPortsDialog = { showPortsDialog = true },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -334,7 +314,6 @@ fun SettingsContent(
                             modifier = Modifier.widthIn(max = 720.dp),
                         )
                     }
-
                     item(key = "display_group") {
                         SettingsDisplayColumn(
                             prefs = prefs,
@@ -348,20 +327,38 @@ fun SettingsContent(
                         )
                     }
 
-                    item(key = "data_header") {
+                    item(key = "certs_rules_header") {
                         SectionHeader(
-                            title = stringResource(R.string.section_data),
+                            title = stringResource(R.string.section_certificates_rules),
                             modifier = Modifier.widthIn(max = 720.dp),
                         )
                     }
+                    item(key = "certs_rules_group") {
+                        SettingsCertificatesAndRulesColumn(
+                            prefs = prefs,
+                            caStatus = caStatus,
+                            xposedStatus = xposedStatus,
+                            onOpenSetup = onOpenSetup,
+                            onSetAutoInstallCa = onSetAutoInstallCa,
+                            onOpenRules = onOpenRules,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 720.dp)
+                                .padding(bottom = 8.dp),
+                        )
+                    }
 
-                    item(key = "data_group") {
-                        SettingsDataColumn(
+                    item(key = "data_guides_header") {
+                        SectionHeader(
+                            title = stringResource(R.string.section_data_help),
+                            modifier = Modifier.widthIn(max = 720.dp),
+                        )
+                    }
+                    item(key = "data_guides_group") {
+                        SettingsDataAndGuidesColumn(
                             retentionDays = prefs.retentionDays,
                             onShowRetentionDialog = { showRetentionDialog = true },
                             onExportDiagnosticLogs = onExportDiagnosticLogs,
-                            onShowClearConfirm = { showClearConfirm = true },
-                            onShowDeleteCaConfirm = { showDeleteCaConfirm = true },
                             onReopenOnboarding = onReopenOnboarding,
                             onResetFeatureGuides = onResetFeatureGuides,
                             modifier = Modifier
@@ -371,8 +368,17 @@ fun SettingsContent(
                         )
                     }
 
-                    item(key = "uninstall_note") {
-                        SettingsUninstallCard(
+                    item(key = "safety_about_header") {
+                        SectionHeader(
+                            title = stringResource(R.string.section_safety_about),
+                            modifier = Modifier.widthIn(max = 720.dp),
+                        )
+                    }
+                    item(key = "safety_about_group") {
+                        SettingsSafetyAndAboutColumn(
+                            onShowPanicConfirm = { showPanicConfirm = true },
+                            onShowClearConfirm = { showClearConfirm = true },
+                            onShowDeleteCaConfirm = { showDeleteCaConfirm = true },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 720.dp),
@@ -610,74 +616,11 @@ fun SettingsContent(
 }
 
 @Composable
-private fun SettingsSetupSafetyColumn(
-    caStatus: com.example.root.CaStatus,
-    xposedStatus: com.example.xposed.XposedStatusSnapshot,
-    onOpenSetup: () -> Unit,
-    onOpenRules: () -> Unit,
-    onShowPanicConfirm: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(SegmentedGap),
-    ) {
-        SegmentedListItem(
-            index = 0,
-            count = 3,
-            onClick = onOpenSetup,
-            headline = { Text(stringResource(R.string.setup_title)) },
-            leadingContent = { Icon(Icons.Outlined.Security, contentDescription = null) },
-            supportingContent = {
-                val safeReady = xposedStatus.isServiceBound &&
-                    xposedStatus.caSyncedToLsposed &&
-                    xposedStatus.scopedPackages.isNotEmpty()
-                Text(
-                    when {
-                        safeReady -> stringResource(R.string.settings_ca_lsposed_active, xposedStatus.scopedPackages.size)
-                        caStatus.isReadyForMitm -> stringResource(R.string.settings_ca_conscrypt_verified, caStatus.hashFilename)
-                        else -> stringResource(R.string.setup_subtitle)
-                    }
-                )
-            },
-            modifier = Modifier.testTag("settings_open_setup_row"),
-        )
-
-        SegmentedListItem(
-            index = 1,
-            count = 3,
-            onClick = onOpenRules,
-            headline = { Text(stringResource(R.string.shortcut_rules_title)) },
-            leadingContent = { Icon(Icons.Outlined.Tune, contentDescription = null) },
-            supportingContent = { Text(stringResource(R.string.section_domain_blocks)) },
-            modifier = Modifier.testTag("settings_open_rules_row"),
-        )
-
-        SegmentedListItem(
-            index = 2,
-            count = 3,
-            onClick = onShowPanicConfirm,
-            headline = { Text(stringResource(R.string.panic_title)) },
-            leadingContent = {
-                Icon(
-                    Icons.Outlined.Healing,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                )
-            },
-            supportingContent = { Text(stringResource(R.string.panic_summary)) },
-            modifier = Modifier.testTag("settings_panic_restore_row"),
-        )
-    }
-}
-
-@Composable
 private fun SettingsMonitoringColumn(
     prefs: com.example.data.prefs.UserPreferences,
     onSetPassiveDnsMonitor: (Boolean) -> Unit,
     onSetPcapCaptureEnabled: (Boolean) -> Unit,
     onSetBootDaemonEnabled: (Boolean) -> Unit,
-    onSetAutoInstallCa: (Boolean) -> Unit,
     onShowPortsDialog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -692,7 +635,7 @@ private fun SettingsMonitoringColumn(
             onCheckedChange = onSetPassiveDnsMonitor,
             leadingContent = { Icon(Icons.Outlined.Dns, contentDescription = null) },
             index = 0,
-            count = 5,
+            count = 4,
             modifier = Modifier.testTag("passive_dns_switch"),
         )
 
@@ -703,7 +646,7 @@ private fun SettingsMonitoringColumn(
             onCheckedChange = onSetPcapCaptureEnabled,
             leadingContent = { Icon(Icons.Outlined.Lan, contentDescription = null) },
             index = 1,
-            count = 5,
+            count = 4,
             modifier = Modifier.testTag("pcap_capture_switch"),
         )
 
@@ -714,24 +657,13 @@ private fun SettingsMonitoringColumn(
             onCheckedChange = onSetBootDaemonEnabled,
             leadingContent = { Icon(Icons.Outlined.Shield, contentDescription = null) },
             index = 2,
-            count = 5,
+            count = 4,
             modifier = Modifier.testTag("boot_firewall_switch"),
         )
 
-        SegmentedSwitchRow(
-            title = stringResource(R.string.setting_auto_ca),
-            summary = stringResource(R.string.setting_auto_ca_summary),
-            checked = prefs.autoInstallCa,
-            onCheckedChange = onSetAutoInstallCa,
-            leadingContent = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null) },
-            index = 3,
-            count = 5,
-            modifier = Modifier.testTag("auto_ca_switch"),
-        )
-
         SegmentedListItem(
-            index = 4,
-            count = 5,
+            index = 3,
+            count = 4,
             onClick = onShowPortsDialog,
             headline = { Text(stringResource(R.string.section_network_ports)) },
             leadingContent = { Icon(Icons.Outlined.Lan, contentDescription = null) },
@@ -796,12 +728,68 @@ private fun SettingsDisplayColumn(
 }
 
 @Composable
-private fun SettingsDataColumn(
+private fun SettingsCertificatesAndRulesColumn(
+    prefs: com.example.data.prefs.UserPreferences,
+    caStatus: com.example.root.CaStatus,
+    xposedStatus: com.example.xposed.XposedStatusSnapshot,
+    onOpenSetup: () -> Unit,
+    onSetAutoInstallCa: (Boolean) -> Unit,
+    onOpenRules: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(SegmentedGap),
+    ) {
+        SegmentedListItem(
+            index = 0,
+            count = 3,
+            onClick = onOpenSetup,
+            headline = { Text(stringResource(R.string.setup_title)) },
+            leadingContent = { Icon(Icons.Outlined.Security, contentDescription = null) },
+            supportingContent = {
+                val safeReady = xposedStatus.isServiceBound &&
+                    xposedStatus.caSyncedToLsposed &&
+                    xposedStatus.scopedPackages.isNotEmpty()
+                Text(
+                    when {
+                        safeReady -> stringResource(R.string.settings_ca_lsposed_active, xposedStatus.scopedPackages.size)
+                        caStatus.isReadyForMitm -> stringResource(R.string.settings_ca_conscrypt_verified, caStatus.hashFilename)
+                        else -> stringResource(R.string.setup_subtitle)
+                    }
+                )
+            },
+            modifier = Modifier.testTag("settings_open_setup_row"),
+        )
+
+        SegmentedSwitchRow(
+            title = stringResource(R.string.setting_auto_ca),
+            summary = stringResource(R.string.setting_auto_ca_summary),
+            checked = prefs.autoInstallCa,
+            onCheckedChange = onSetAutoInstallCa,
+            leadingContent = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null) },
+            index = 1,
+            count = 3,
+            modifier = Modifier.testTag("auto_ca_switch"),
+        )
+
+        SegmentedListItem(
+            index = 2,
+            count = 3,
+            onClick = onOpenRules,
+            headline = { Text(stringResource(R.string.shortcut_rules_title)) },
+            leadingContent = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+            supportingContent = { Text(stringResource(R.string.section_domain_blocks)) },
+            modifier = Modifier.testTag("settings_open_rules_row"),
+        )
+    }
+}
+
+@Composable
+private fun SettingsDataAndGuidesColumn(
     retentionDays: Int,
     onShowRetentionDialog: () -> Unit,
     onExportDiagnosticLogs: () -> Unit,
-    onShowClearConfirm: () -> Unit,
-    onShowDeleteCaConfirm: () -> Unit,
     onReopenOnboarding: () -> Unit,
     onResetFeatureGuides: () -> Unit,
     modifier: Modifier = Modifier,
@@ -812,7 +800,7 @@ private fun SettingsDataColumn(
     ) {
         SegmentedListItem(
             index = 0,
-            count = 7,
+            count = 4,
             onClick = onShowRetentionDialog,
             headline = { Text(stringResource(R.string.setting_retention)) },
             leadingContent = { Icon(Icons.Outlined.History, contentDescription = null) },
@@ -824,7 +812,7 @@ private fun SettingsDataColumn(
 
         SegmentedListItem(
             index = 1,
-            count = 7,
+            count = 4,
             onClick = onExportDiagnosticLogs,
             headline = { Text(stringResource(R.string.setting_export_diagnostics)) },
             leadingContent = { Icon(Icons.Outlined.BugReport, contentDescription = null) },
@@ -834,7 +822,58 @@ private fun SettingsDataColumn(
 
         SegmentedListItem(
             index = 2,
-            count = 7,
+            count = 4,
+            onClick = onReopenOnboarding,
+            headline = { Text(stringResource(R.string.setting_reopen_onboarding)) },
+            leadingContent = { Icon(Icons.Outlined.Radar, contentDescription = null) },
+            supportingContent = { Text(stringResource(R.string.setting_reopen_onboarding_summary)) },
+            modifier = Modifier.testTag("settings_onboarding_row"),
+        )
+
+        SegmentedListItem(
+            index = 3,
+            count = 4,
+            onClick = onResetFeatureGuides,
+            headline = { Text(stringResource(R.string.setting_reset_guides)) },
+            leadingContent = { Icon(Icons.Outlined.TipsAndUpdates, contentDescription = null) },
+            supportingContent = { Text(stringResource(R.string.setting_reset_guides_summary)) },
+            modifier = Modifier.testTag("settings_reset_guides_row"),
+        )
+    }
+}
+
+@Composable
+private fun SettingsSafetyAndAboutColumn(
+    onShowPanicConfirm: () -> Unit,
+    onShowClearConfirm: () -> Unit,
+    onShowDeleteCaConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(SegmentedGap),
+    ) {
+        SegmentedListItem(
+            index = 0,
+            count = 4,
+            onClick = onShowPanicConfirm,
+            headline = { Text(stringResource(R.string.panic_title)) },
+            leadingContent = {
+                Icon(
+                    Icons.Outlined.Healing,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            supportingContent = {
+                Text("${stringResource(R.string.panic_summary)} ${stringResource(R.string.uninstall_cleanup_body)}")
+            },
+            modifier = Modifier.testTag("settings_panic_restore_row"),
+        )
+
+        SegmentedListItem(
+            index = 1,
+            count = 4,
             onClick = onShowClearConfirm,
             headline = { Text(stringResource(R.string.setting_clear_db)) },
             leadingContent = {
@@ -849,8 +888,8 @@ private fun SettingsDataColumn(
         )
 
         SegmentedListItem(
-            index = 3,
-            count = 7,
+            index = 2,
+            count = 4,
             onClick = onShowDeleteCaConfirm,
             headline = { Text(stringResource(R.string.ca_delete_key)) },
             leadingContent = {
@@ -865,56 +904,11 @@ private fun SettingsDataColumn(
         )
 
         SegmentedListItem(
-            index = 4,
-            count = 7,
-            onClick = onReopenOnboarding,
-            headline = { Text(stringResource(R.string.setting_reopen_onboarding)) },
-            leadingContent = { Icon(Icons.Outlined.Radar, contentDescription = null) },
-            supportingContent = { Text(stringResource(R.string.setting_reopen_onboarding_summary)) },
-            modifier = Modifier.testTag("settings_onboarding_row"),
-        )
-
-        SegmentedListItem(
-            index = 5,
-            count = 7,
-            onClick = onResetFeatureGuides,
-            headline = { Text(stringResource(R.string.setting_reset_guides)) },
-            leadingContent = { Icon(Icons.Outlined.TipsAndUpdates, contentDescription = null) },
-            supportingContent = { Text(stringResource(R.string.setting_reset_guides_summary)) },
-            modifier = Modifier.testTag("settings_reset_guides_row"),
-        )
-
-        SegmentedListItem(
-            index = 6,
-            count = 7,
+            index = 3,
+            count = 4,
             headline = { Text(stringResource(R.string.about_title)) },
             leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
             supportingContent = { Text(stringResource(R.string.about_summary)) },
         )
-    }
-}
-
-@Composable
-private fun SettingsUninstallCard(modifier: Modifier = Modifier) {
-    Surface(
-        shape = AlertContainerShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier,
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.uninstall_cleanup_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = stringResource(R.string.uninstall_cleanup_body),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }

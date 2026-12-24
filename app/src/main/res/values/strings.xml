@@ -333,6 +333,9 @@
     <string name="section_setup_and_safety">Setup, Rules &amp; Safety</string>
     <string name="section_environment_settings">Monitoring Options</string>
     <string name="section_display">Look &amp; Feel</string>
+    <string name="section_certificates_rules">Certificates &amp; Rules</string>
+    <string name="section_data_help">Data &amp; Guides</string>
+    <string name="section_safety_about">Safety &amp; About</string>
     <string name="section_network_ports">Local Ports (Advanced)</string>
     <string name="section_data">Storage, Guides &amp; Privacy</string>
     <string name="setting_theme">Theme</string>

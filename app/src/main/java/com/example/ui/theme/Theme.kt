@@ -45,7 +45,7 @@ fun BigEyeTheme(
     }
 
     val context = LocalContext.current
-    val colorScheme = remember(context, useDynamicColor, darkTheme) {
+    val targetScheme = remember(context, useDynamicColor, darkTheme) {
         when {
             useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
                 if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -55,8 +55,27 @@ fun BigEyeTheme(
         }
     }
 
+    val spec = remember { spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow) }
+    val animatedScheme = targetScheme.copy(
+        primary = animateColorAsState(targetScheme.primary, spec, label = "themePrimary").value,
+        onPrimary = animateColorAsState(targetScheme.onPrimary, spec, label = "themeOnPrimary").value,
+        primaryContainer = animateColorAsState(targetScheme.primaryContainer, spec, label = "themePrimaryContainer").value,
+        onPrimaryContainer = animateColorAsState(targetScheme.onPrimaryContainer, spec, label = "themeOnPrimaryContainer").value,
+        secondaryContainer = animateColorAsState(targetScheme.secondaryContainer, spec, label = "themeSecondaryContainer").value,
+        tertiaryContainer = animateColorAsState(targetScheme.tertiaryContainer, spec, label = "themeTertiaryContainer").value,
+        background = animateColorAsState(targetScheme.background, spec, label = "themeBg").value,
+        onBackground = animateColorAsState(targetScheme.onBackground, spec, label = "themeOnBg").value,
+        surface = animateColorAsState(targetScheme.surface, spec, label = "themeSurface").value,
+        onSurface = animateColorAsState(targetScheme.onSurface, spec, label = "themeOnSurface").value,
+        surfaceContainerLowest = animateColorAsState(targetScheme.surfaceContainerLowest, spec, label = "themeLowest").value,
+        surfaceContainerLow = animateColorAsState(targetScheme.surfaceContainerLow, spec, label = "themeLow").value,
+        surfaceContainer = animateColorAsState(targetScheme.surfaceContainer, spec, label = "themeContainer").value,
+        surfaceContainerHigh = animateColorAsState(targetScheme.surfaceContainerHigh, spec, label = "themeHigh").value,
+        surfaceContainerHighest = animateColorAsState(targetScheme.surfaceContainerHighest, spec, label = "themeHighest").value,
+    )
+
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = animatedScheme,
         typography = BigEyeTypography,
         shapes = BigEyeShapes,
         content = content,
@@ -133,13 +152,20 @@ fun BigEyeSeededTheme(
     val targetPrimaryContainer = remember(hsl, isDark) {
         val adj = hsl.copyOf()
         adj[1] = adj[1].coerceIn(0.35f, 0.65f)
-        adj[2] = if (isDark) 0.22f else 0.88f
+        adj[2] = if (isDark) 0.24f else 0.88f
         Color(ColorUtils.HSLToColor(adj))
     }
     val targetOnPrimaryContainer = remember(hsl, isDark) {
         val adj = hsl.copyOf()
         adj[1] = adj[1].coerceIn(0.40f, 0.75f)
         adj[2] = if (isDark) 0.90f else 0.14f
+        Color(ColorUtils.HSLToColor(adj))
+    }
+    val targetSecondary = remember(hsl, isDark) {
+        val adj = hsl.copyOf()
+        adj[0] = (adj[0] + 32f) % 360f
+        adj[1] = adj[1].coerceIn(0.32f, 0.62f)
+        adj[2] = if (isDark) 0.70f else 0.40f
         Color(ColorUtils.HSLToColor(adj))
     }
 
@@ -149,6 +175,7 @@ fun BigEyeSeededTheme(
         onPrimary = animateColorAsState(targetOnPrimary, spec, label = "seedOnPrimary").value,
         primaryContainer = animateColorAsState(targetPrimaryContainer, spec, label = "seedContainer").value,
         onPrimaryContainer = animateColorAsState(targetOnPrimaryContainer, spec, label = "seedOnContainer").value,
+        secondary = animateColorAsState(targetSecondary, spec, label = "seedSecondary").value,
     )
 
     MaterialTheme(

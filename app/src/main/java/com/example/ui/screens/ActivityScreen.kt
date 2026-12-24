@@ -3,6 +3,11 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -58,9 +64,10 @@ import com.example.ui.common.TouchPointMenuBox
 import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.common.formatTimestamp
+import com.example.ui.common.rememberAnimationsEnabled
 import com.example.ui.common.sharedElementIfAvailable
 import com.example.ui.theme.MonoCodeStyle
-import com.example.ui.theme.TabularStatStyle
+import com.example.ui.theme.RowStatStyle
 import com.example.ui.viewmodel.ConnectionFilterChip
 import com.example.ui.viewmodel.LiveViewModel
 
@@ -120,6 +127,21 @@ fun ActivityScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val animEnabled = rememberAnimationsEnabled()
+                    val dotScale = if (daemonRunning && !livePaused && animEnabled) {
+                        val pulse = rememberInfiniteTransition(label = "liveStatusPulse")
+                        pulse.animateFloat(
+                            initialValue = 0.85f,
+                            targetValue = 1.25f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 900),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                            label = "liveDotScale",
+                        ).value
+                    } else {
+                        1f
+                    }
                     Surface(
                         shape = CircleShape,
                         color = when {
@@ -127,7 +149,12 @@ fun ActivityScreen(
                             daemonRunning -> MaterialTheme.colorScheme.primary
                             else -> MaterialTheme.colorScheme.outline
                         },
-                        modifier = Modifier.size(9.dp),
+                        modifier = Modifier
+                            .size(9.dp)
+                            .graphicsLayer {
+                                scaleX = dotScale
+                                scaleY = dotScale
+                            },
                     ) {}
                     Text(
                         text = if (livePaused) {
@@ -144,7 +171,7 @@ fun ActivityScreen(
                 }
                 Text(
                     text = "$displayCount",
-                    style = TabularStatStyle,
+                    style = RowStatStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

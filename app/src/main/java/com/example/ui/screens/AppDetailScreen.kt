@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -78,8 +80,11 @@ import com.example.ui.common.formatBytes
 import com.example.ui.common.formatRelativeTime
 import com.example.ui.common.formatTimestamp
 import com.example.ui.common.sharedElementIfAvailable
+import com.example.ui.theme.BigEyeSeededTheme
 import com.example.ui.theme.MonoCodeStyle
+import com.example.ui.theme.RowStatStyle
 import com.example.ui.theme.TabularStatStyle
+import com.example.ui.theme.extractAppSeedColor
 import com.example.ui.viewmodel.AppDetailViewModel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -153,6 +158,14 @@ fun AppDetailScreen(
     val recvTotal = appStats?.bytesReceived ?: 0L
     val bgTotal = (appStats?.backgroundTxBytes ?: 0L) + (appStats?.backgroundRxBytes ?: 0L)
 
+    val context = LocalContext.current
+    val seedColor = remember(appInfo?.packageName) {
+        val pkg = appInfo?.packageName
+        if (pkg.isNullOrBlank()) null
+        else runCatching { extractAppSeedColor(context.packageManager.getApplicationIcon(pkg)) }.getOrNull()
+    }
+
+    BigEyeSeededTheme(seedColor = seedColor) {
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
@@ -495,7 +508,7 @@ fun AppDetailScreen(
                                     if (dom.bytesSent + dom.bytesReceived > 0L) {
                                         Text(
                                             text = "↑${formatBytes(dom.bytesSent)}",
-                                            style = TabularStatStyle,
+                                            style = RowStatStyle,
                                             color = MaterialTheme.colorScheme.tertiary,
                                         )
                                     }
@@ -583,7 +596,8 @@ fun AppDetailScreen(
             FloatingActionToolbar(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 18.dp),
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp),
             ) {
                 if (policy.blockNetwork) {
                     Button(
@@ -692,6 +706,7 @@ fun AppDetailScreen(
             },
             onDismiss = { showPinningDialog = false },
         )
+    }
     }
 }
 

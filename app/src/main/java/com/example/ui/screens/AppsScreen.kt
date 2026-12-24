@@ -55,7 +55,7 @@ import com.example.ui.common.TouchPointMenuBox
 import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.common.sharedElementIfAvailable
-import com.example.ui.theme.TabularStatStyle
+import com.example.ui.theme.RowStatStyle
 import com.example.ui.viewmodel.AppFilterMode
 import com.example.ui.viewmodel.AppSortMode
 import com.example.ui.viewmodel.AppsViewModel
@@ -283,13 +283,13 @@ fun AppsScreen(
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
                                         text = "↑ ${formatBytes(row.sentBytes)}",
-                                        style = TabularStatStyle,
+                                        style = RowStatStyle,
                                         color = MaterialTheme.colorScheme.tertiary,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
                                         text = "↓ ${formatBytes(row.recvBytes)}",
-                                        style = TabularStatStyle,
+                                        style = RowStatStyle,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
                                 }
