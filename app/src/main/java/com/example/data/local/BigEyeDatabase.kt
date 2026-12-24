@@ -10,10 +10,13 @@ import androidx.room.RoomDatabase
         TrafficFlowEntity::class,
         AppMonitorStatsEntity::class,
         AppDomainStatsEntity::class,
+        TrafficBucketEntity::class,
+        DomainRuleEntity::class,
+        ConnectionEventEntity::class,
         RewriteRuleEntity::class,
         AppInspectionPolicyEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class BigEyeDatabase : RoomDatabase() {

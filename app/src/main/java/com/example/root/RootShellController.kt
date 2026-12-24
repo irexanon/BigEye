@@ -5,14 +5,18 @@ import android.os.Process
 import com.example.daemon.BigEyeRootDaemon
 import com.example.daemon.DaemonCommand
 import com.example.daemon.DaemonConfig
+import com.example.daemon.DaemonDomainBlock
 import com.example.daemon.DaemonEvent
 import com.example.daemon.DaemonRule
+import com.example.daemon.NetstatsDumpParser
 import com.example.data.InstalledAppsRepository
 import com.example.data.local.BigEyeDao
+import com.example.data.local.ConnectionEventEntity
 import com.example.data.local.TrafficFlowEntity
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -21,6 +25,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -35,6 +40,7 @@ import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 enum class RootStatus {
     CHECKING,
@@ -48,6 +54,8 @@ data class DaemonRuntimeState(
     val activeConnections: Int = 0,
     val uptimeSec: Long = 0L,
     val lastError: String? = null,
+    val passiveTelemetryActive: Boolean = false,
+    val lastPassivePollAt: Long = 0L,
 )
 
 data class ShellExecResult(
@@ -91,11 +99,27 @@ class RootShellController(
     @Volatile
     private var ipcSocket: Socket? = null
 
+    @Volatile
+    private var lastProxyPort: Int = 18888
+
+    @Volatile
+    private var lastDnsPort: Int = 18853
+
+    @Volatile
+    private var lastGlobalCaptureAll: Boolean = false
+
+    @Volatile
+    private var lastInterceptDnsForAll: Boolean = true
+
+    private val passiveBaseline = ConcurrentHashMap<Int, NetstatsDumpParser.UidBytes>()
+    private var passivePollingJob: Job? = null
+
     suspend fun checkRootAccess(): Boolean = withContext(Dispatchers.IO) {
         _rootStatus.value = RootStatus.CHECKING
         val shell = getOrBuildRootShell(bulk = false)
         val granted = shell?.isRoot == true
         _rootStatus.value = if (granted) RootStatus.GRANTED else RootStatus.DENIED
+        if (granted) ensurePassiveTelemetryLoop()
         granted
     }
 
@@ -146,10 +170,61 @@ class RootShellController(
         return created
     }
 
+    /**
+     * Layer 1 Passive Telemetry Poller: runs periodically when root is granted and daemon is stopped
+     * so Overview & Apps show live OS network telemetry even without MITM proxy enabled.
+     */
+    fun ensurePassiveTelemetryLoop() {
+        if (passivePollingJob?.isActive == true) return
+        passivePollingJob = scope.launch {
+            while (isActive) {
+                if (_rootStatus.value == RootStatus.GRANTED && !_daemonState.value.running) {
+                    pollPassiveTelemetryOnce()
+                }
+                delay(6_000L)
+            }
+        }
+    }
+
+    suspend fun pollPassiveTelemetryOnce(): Boolean = withContext(Dispatchers.IO) {
+        if (_daemonState.value.running) return@withContext true
+        val res = runRoot("dumpsys netstats detail 2>/dev/null || dumpsys netstats 2>/dev/null", bulk = true)
+        if (!res.isSuccess || res.stdout.isBlank()) return@withContext false
+
+        val parsed = NetstatsDumpParser.parseDumpsysNetstats(res.stdout)
+        val now = System.currentTimeMillis()
+        for ((uid, totals) in parsed) {
+            val prev = passiveBaseline.put(uid, totals)
+            if (prev != null) {
+                val rxDelta = (totals.rxBytes - prev.rxBytes).coerceAtLeast(0L)
+                val txDelta = (totals.txBytes - prev.txBytes).coerceAtLeast(0L)
+                if (rxDelta > 0L || txDelta > 0L) {
+                    val appInfo = appsRepo.resolveByUid(uid)
+                    dao.mergeSocketDelta(
+                        uid = uid,
+                        packageName = appInfo?.packageName ?: "uid.$uid",
+                        appName = appInfo?.appName ?: "UID $uid",
+                        domain = "",
+                        bytesSentDelta = txDelta,
+                        bytesReceivedDelta = rxDelta,
+                        timestamp = now,
+                        isSystem = appInfo?.isSystem ?: false,
+                    )
+                }
+            }
+        }
+        _daemonState.value = _daemonState.value.copy(
+            passiveTelemetryActive = true,
+            lastPassivePollAt = now,
+        )
+        true
+    }
+
     suspend fun startEngine(
         proxyPort: Int,
         dnsPort: Int,
         globalCaptureAll: Boolean,
+        interceptDnsForAll: Boolean,
         caCertPem: String,
         caKeyPem: String,
     ): Result<Unit> = withContext(Dispatchers.IO) {
@@ -180,7 +255,10 @@ class RootShellController(
 
         val res = runRoot(launchCmd, bulk = true)
         if (!res.isSuccess) {
-            _daemonState.value = DaemonRuntimeState(running = false, lastError = res.stderr.ifBlank { "Failed to start root daemon" })
+            _daemonState.value = DaemonRuntimeState(
+                running = false,
+                lastError = res.stderr.ifBlank { "Failed to start root daemon" },
+            )
             return@withContext Result.failure(IllegalStateException(_daemonState.value.lastError))
         }
 
@@ -193,12 +271,24 @@ class RootShellController(
             }
         }
         if (!connected) {
-            _daemonState.value = DaemonRuntimeState(running = false, lastError = "Daemon started but IPC socket did not respond")
+            _daemonState.value = DaemonRuntimeState(
+                running = false,
+                lastError = "Daemon started but IPC socket did not respond",
+            )
             return@withContext Result.failure(IllegalStateException(_daemonState.value.lastError))
         }
 
-        syncPolicyAndRules(proxyPort, dnsPort, globalCaptureAll, caCertPem, caKeyPem)
-        _daemonState.value = DaemonRuntimeState(running = true)
+        val spawnedPid = res.stdout.trim().lines().lastOrNull()?.toIntOrNull() ?: 0
+        _daemonState.value = DaemonRuntimeState(
+            running = true,
+            pid = spawnedPid,
+            passiveTelemetryActive = true,
+        )
+        lastProxyPort = proxyPort
+        lastDnsPort = dnsPort
+        lastGlobalCaptureAll = globalCaptureAll
+        lastInterceptDnsForAll = interceptDnsForAll
+        syncPolicyAndRules(proxyPort, dnsPort, globalCaptureAll, interceptDnsForAll, caCertPem, caKeyPem)
         Result.success(Unit)
     }
 
@@ -206,10 +296,16 @@ class RootShellController(
         proxyPort: Int,
         dnsPort: Int,
         globalCaptureAll: Boolean,
+        interceptDnsForAll: Boolean,
         caCertPem: String = "",
         caKeyPem: String = "",
     ) = withContext(Dispatchers.IO) {
+        lastProxyPort = proxyPort
+        lastDnsPort = dnsPort
+        lastGlobalCaptureAll = globalCaptureAll
+        lastInterceptDnsForAll = interceptDnsForAll
         val policies = dao.getAllPolicies()
+        val domainRules = dao.getAllDomainRules()
         val rules = dao.getEnabledRules().map {
             DaemonRule(
                 id = it.id,
@@ -221,6 +317,15 @@ class RootShellController(
                 targetValue = it.targetValue,
             )
         }
+        val blockedUids = policies.filter { it.blockNetwork }.map { it.uid }.toSet()
+        val blockedDomains = domainRules.filter { it.blockTraffic }.map {
+            DaemonDomainBlock(
+                uid = it.uid,
+                domain = it.domain,
+                includeSubdomains = it.includeSubdomains,
+            )
+        }
+
         sendCommand(
             DaemonCommand.UpdateConfig(
                 DaemonConfig(
@@ -230,21 +335,59 @@ class RootShellController(
                     caCertPem = caCertPem,
                     caKeyPem = caKeyPem,
                     globalCaptureAll = globalCaptureAll,
-                    inspectedUids = policies.filter { it.inspectHttps }.map { it.uid }.toSet(),
+                    inspectedUids = policies.filter { it.inspectHttps && !it.blockNetwork }.map { it.uid }.toSet(),
+                    blockedUids = blockedUids,
+                    blockedDomains = blockedDomains,
                     rules = rules,
                 )
             )
         )
+
         if (_daemonState.value.running || ipcSocket?.isConnected == true) {
             val iptablesScript = IptablesController.buildApplyScript(
                 appUid = Process.myUid(),
                 proxyPort = proxyPort,
                 dnsPort = dnsPort,
                 globalCaptureAll = globalCaptureAll,
+                interceptDnsForAll = interceptDnsForAll,
                 policies = policies,
+                domainRules = domainRules,
             )
             runRoot(iptablesScript, bulk = true)
         }
+    }
+
+    suspend fun setBootFirewallScript(
+        enabled: Boolean,
+        proxyPort: Int,
+        dnsPort: Int,
+        globalCaptureAll: Boolean,
+        interceptDnsForAll: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!enabled) {
+            return@withContext runRoot("rm -f /data/adb/service.d/bigeye_firewall.sh 2>/dev/null || true", bulk = true).isSuccess
+        }
+        val policies = dao.getAllPolicies()
+        val domainRules = dao.getAllDomainRules()
+        val rulesScript = IptablesController.buildApplyScript(
+            appUid = Process.myUid(),
+            proxyPort = proxyPort,
+            dnsPort = dnsPort,
+            globalCaptureAll = globalCaptureAll,
+            interceptDnsForAll = interceptDnsForAll,
+            policies = policies,
+            domainRules = domainRules,
+        )
+        val scriptCmd = """
+            mkdir -p /data/adb/service.d 2>/dev/null || exit 1
+            cat << 'EOF' > /data/adb/service.d/bigeye_firewall.sh
+#!/system/bin/sh
+sleep 12
+$rulesScript
+EOF
+            chmod 0755 /data/adb/service.d/bigeye_firewall.sh
+        """.trimIndent()
+        runRoot(scriptCmd, bulk = true).isSuccess
     }
 
     suspend fun stopEngine() = withContext(Dispatchers.IO) {
@@ -258,7 +401,7 @@ class RootShellController(
         ipcSocket = null
         ipcWriter = null
         runRoot("pkill -f com.example.daemon.BigEyeRootDaemon 2>/dev/null || true", bulk = true)
-        _daemonState.value = DaemonRuntimeState(running = false)
+        _daemonState.value = _daemonState.value.copy(running = false, pid = 0, activeConnections = 0)
     }
 
     suspend fun resolveBreakpoint(command: DaemonCommand.ResolveBreakpoint) = withContext(Dispatchers.IO) {
@@ -298,11 +441,12 @@ class RootShellController(
                 val evt = runCatching { json.decodeFromString<DaemonEvent>(line) }.getOrNull() ?: continue
                 when (evt) {
                     is DaemonEvent.Heartbeat -> {
-                        _daemonState.value = DaemonRuntimeState(
+                        _daemonState.value = _daemonState.value.copy(
                             running = true,
                             pid = evt.pid,
                             activeConnections = evt.activeConnections,
                             uptimeSec = evt.uptimeSec,
+                            passiveTelemetryActive = true,
                         )
                     }
                     is DaemonEvent.FlowCaptured -> {
@@ -353,6 +497,60 @@ class RootShellController(
                             isSystem = appInfo?.isSystem ?: false,
                         )
                     }
+                    is DaemonEvent.ConnectionObserved -> {
+                        val appInfo = appsRepo.resolveByUid(evt.uid)
+                        val pkg = appInfo?.packageName ?: if (evt.uid >= 0) "uid.${evt.uid}" else "unknown"
+                        val label = appInfo?.appName ?: if (evt.uid >= 0) "UID ${evt.uid}" else "Unknown App"
+                        dao.recordConnectionWithAggregates(
+                            ConnectionEventEntity(
+                                uid = evt.uid,
+                                packageName = pkg,
+                                appName = label,
+                                domain = evt.domain,
+                                remoteIp = evt.remoteIp,
+                                remotePort = evt.remotePort,
+                                protocol = evt.protocol,
+                                blocked = evt.blocked,
+                                timestamp = evt.timestamp,
+                            ),
+                            isSystem = appInfo?.isSystem ?: false,
+                        )
+                    }
+                    is DaemonEvent.DnsResolved -> {
+                        if (evt.ips.isNotEmpty() && evt.domain.isNotBlank()) {
+                            val matchingRules = dao.getAllDomainRules().filter { rule ->
+                                rule.blockTraffic &&
+                                    (evt.uid <= 0 || rule.uid == evt.uid) &&
+                                    (rule.domain.equals(evt.domain, ignoreCase = true) ||
+                                        (rule.includeSubdomains && evt.domain.endsWith(".${rule.domain}", ignoreCase = true)))
+                            }
+                            var updated = false
+                            for (rule in matchingRules) {
+                                val existingIps = rule.resolvedIpsCsv.split(',').map { it.trim() }.filter { it.isNotBlank() }.toMutableSet()
+                                if (existingIps.addAll(evt.ips)) {
+                                    dao.upsertDomainRule(rule.copy(resolvedIpsCsv = existingIps.joinToString(",")))
+                                    updated = true
+                                }
+                            }
+                            if (updated) {
+                                // Refresh firewall rules immediately when a blocked domain resolves new IPs
+                                val policies = dao.getAllPolicies()
+                                val allDomainRules = dao.getAllDomainRules()
+                                runRoot(
+                                    IptablesController.buildApplyScript(
+                                        appUid = Process.myUid(),
+                                        proxyPort = lastProxyPort,
+                                        dnsPort = lastDnsPort,
+                                        globalCaptureAll = lastGlobalCaptureAll,
+                                        interceptDnsForAll = lastInterceptDnsForAll,
+                                        policies = policies,
+                                        domainRules = allDomainRules,
+                                    ),
+                                    bulk = true,
+                                )
+                            }
+                        }
+                    }
                     is DaemonEvent.BreakpointPaused -> {
                         _breakpoints.tryEmit(evt)
                     }
@@ -361,7 +559,7 @@ class RootShellController(
         } catch (_: Throwable) {
             // Stream closed
         } finally {
-            _daemonState.value = _daemonState.value.copy(running = false)
+            _daemonState.value = _daemonState.value.copy(running = false, pid = 0, activeConnections = 0)
         }
     }
 

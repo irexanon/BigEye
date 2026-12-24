@@ -89,9 +89,14 @@ fun SetupScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val safeLsposedReady = xposedStatus.isServiceBound &&
+        xposedStatus.caSyncedToLsposed &&
+        xposedStatus.scopedPackages.isNotEmpty()
+    val caReady = caStatus.isReadyForMitm || safeLsposedReady
+
     val readySteps = listOf(
         rootStatus == RootStatus.GRANTED,
-        caStatus.installedInApex || caStatus.installedInSystem,
+        caReady,
         xposedStatus.isServiceBound,
         daemonState.running,
     ).count { it }
@@ -103,6 +108,7 @@ fun SetupScreen(
             BigEyeFlexibleTopBar(
                 title = { Text(stringResource(R.string.setup_title)) },
                 subtitle = stringResource(R.string.setup_subtitle),
+                compact = true,
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("setup_back_button")) {
                         Icon(
@@ -179,21 +185,38 @@ fun SetupScreen(
                         onClick = { viewModel.refreshDiagnostics() },
                     )
 
+                    val caDiagSummary = when {
+                        safeLsposedReady ->
+                            "Safe LSPosed in-memory CA active (${xposedStatus.scopedPackages.size} scoped apps • ${caStatus.hashFilename})"
+                        caStatus.lastError != null -> "Error: ${caStatus.lastError}"
+                        caStatus.trustedInZygote && caStatus.installedInApex ->
+                            "APEX + Zygote verified (${caStatus.hashFilename})"
+                        caStatus.trustedInAppTrustStore ->
+                            "Verified in TrustStore (${caStatus.hashFilename})"
+                        caStatus.installedInApex || caStatus.installedInSystem ->
+                            "Mounted (${caStatus.hashFilename}) — restart target app to trust"
+                        xposedStatus.isServiceBound && xposedStatus.caSyncedToLsposed ->
+                            "CA synced to LSPosed — select target apps in LSPosed Manager"
+                        else -> stringResource(R.string.setup_step2_fail)
+                    }
+
                     SetupChecklistRow(
                         index = 1,
                         count = 4,
                         icon = Icons.Outlined.VerifiedUser,
                         shapeKind = ExpressiveShapeKind.CLOVER_4,
                         title = stringResource(R.string.setup_step2_title),
-                        summary = if (caStatus.installedInApex || caStatus.installedInSystem) {
-                            stringResource(R.string.setup_step2_ok, caStatus.hashFilename.ifBlank { "ready" })
-                        } else {
-                            stringResource(R.string.setup_step2_fail)
-                        },
-                        isReady = caStatus.installedInApex || caStatus.installedInSystem,
+                        summary = caDiagSummary,
+                        isReady = caReady,
                         isLoading = false,
                         testTag = "setup_step_ca",
-                        onClick = { viewModel.installSystemCa(prefs.bootCaScriptEnabled) },
+                        onClick = {
+                            if (xposedStatus.isServiceBound) {
+                                viewModel.syncCaToLsposed()
+                            } else {
+                                viewModel.installSystemCa(prefs.bootCaScriptEnabled)
+                            }
+                        },
                     )
 
                     SetupChecklistRow(
@@ -227,7 +250,7 @@ fun SetupScreen(
                         summary = if (daemonState.running) {
                             stringResource(R.string.setup_step4_ok, daemonState.pid, prefs.proxyPort, prefs.dnsPort)
                         } else {
-                            stringResource(R.string.setup_step4_fail)
+                            daemonState.lastError ?: stringResource(R.string.setup_step4_fail)
                         },
                         isReady = daemonState.running,
                         isLoading = false,
@@ -260,18 +283,29 @@ fun SetupScreen(
                         onCheckedChange = { enabled -> viewModel.installSystemCa(enabled) },
                         leadingContent = { Icon(Icons.Outlined.Security, contentDescription = null) },
                         index = 0,
-                        count = 5,
+                        count = 6,
                         modifier = Modifier.testTag("setup_boot_ca_switch"),
                     )
 
-                    SegmentedListItem(
+                    SegmentedSwitchRow(
+                        title = stringResource(R.string.setting_boot_firewall),
+                        summary = stringResource(R.string.setting_boot_firewall_summary),
+                        checked = prefs.bootDaemonEnabled,
+                        onCheckedChange = viewModel::setBootDaemonEnabled,
+                        leadingContent = { Icon(Icons.Outlined.Shield, contentDescription = null) },
                         index = 1,
-                        count = 5,
+                        count = 6,
+                        modifier = Modifier.testTag("setup_boot_fw_switch"),
+                    )
+
+                    SegmentedListItem(
+                        index = 2,
+                        count = 6,
                         onClick = { viewModel.installSystemCa(prefs.bootCaScriptEnabled) },
                         leadingContent = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null) },
                         supportingContent = {
                             Text(
-                                text = "Hash ${caStatus.hashFilename.ifBlank { "pending" }} • API ${caStatus.androidApi}",
+                                text = "Hash ${caStatus.hashFilename.ifBlank { "pending" }} • API ${caStatus.androidApi} • Zygote ${if (caStatus.trustedInZygote) "OK" else "Pending"}",
                                 style = MonoCodeStyle,
                             )
                         },
@@ -280,8 +314,8 @@ fun SetupScreen(
                     )
 
                     SegmentedListItem(
-                        index = 2,
-                        count = 5,
+                        index = 3,
+                        count = 6,
                         onClick = {
                             scope.launch {
                                 val pem = viewModel.getCaCertPem()
@@ -299,8 +333,8 @@ fun SetupScreen(
                     )
 
                     SegmentedListItem(
-                        index = 3,
-                        count = 5,
+                        index = 4,
+                        count = 6,
                         onClick = { viewModel.regenerateRootCa() },
                         leadingContent = { Icon(Icons.Outlined.Autorenew, contentDescription = null) },
                         headline = { Text(stringResource(R.string.ca_regenerate)) },
@@ -308,8 +342,8 @@ fun SetupScreen(
                     )
 
                     SegmentedListItem(
-                        index = 4,
-                        count = 5,
+                        index = 5,
+                        count = 6,
                         onClick = { viewModel.removeSystemCa() },
                         leadingContent = {
                             Icon(
@@ -398,11 +432,11 @@ fun SetupScreen(
                     leadingContent = { Icon(Icons.Outlined.Terminal, contentDescription = null) },
                     supportingContent = {
                         Text(
-                            text = diagnostics.ifBlank { "Tap Refresh to query live BIGEYE_NAT and BIGEYE_FILTER iptables chains." },
+                            text = diagnostics.ifBlank { "Tap Refresh to query live BIGEYE_NAT and BIGEYE_FILTER / BIGEYE_FILTER6 chains." },
                             style = MonoCodeStyle,
                         )
                     },
-                    headline = { Text("iptables Chains") },
+                    headline = { Text("Dual-Stack iptables Chains") },
                     modifier = Modifier.widthIn(max = 720.dp),
                 )
             }
@@ -454,7 +488,7 @@ private fun SetupReadinessHero(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (allReady) "Environment Armed" else "Setup Required",
+                        text = if (allReady) "Full Stack Ready" else if (daemonRunning) "Monitor Active" else "Environment Setup",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -531,7 +565,7 @@ private fun SetupChecklistRow(
                     )
                 } else {
                     FilledTonalButton(onClick = onClick) {
-                        Text("Fix")
+                        Text("Configure")
                     }
                 }
             }

@@ -48,6 +48,7 @@ data class AppMonitorStatsEntity(
     val bytesReceived: Long,
     val flowCount: Int,
     val domainCount: Int,
+    val blockedCount: Int = 0,
     val lastDomain: String,
     val lastActiveAt: Long,
     val isSystem: Boolean,
@@ -64,7 +65,59 @@ data class AppDomainStatsEntity(
     val bytesSent: Long,
     val bytesReceived: Long,
     val hitCount: Int,
+    val blockedCount: Int = 0,
     val lastSeenAt: Long,
+)
+
+@Entity(
+    tableName = "traffic_buckets",
+    indices = [
+        Index(value = ["uid", "bucketStartMs"], unique = true),
+        Index(value = ["bucketStartMs"]),
+    ],
+)
+data class TrafficBucketEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val uid: Int,
+    val bucketStartMs: Long,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val blockedCount: Int = 0,
+)
+
+@Entity(
+    tableName = "domain_rules",
+    indices = [Index(value = ["uid", "domain"], unique = true)],
+)
+data class DomainRuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val uid: Int,
+    val domain: String,
+    val includeSubdomains: Boolean = true,
+    val blockTraffic: Boolean = true,
+    val resolvedIpsCsv: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "connection_events",
+    indices = [
+        Index(value = ["uid", "timestamp"]),
+        Index(value = ["domain"]),
+        Index(value = ["timestamp"]),
+    ],
+)
+data class ConnectionEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val uid: Int,
+    val packageName: String,
+    val appName: String,
+    val domain: String,
+    val remoteIp: String,
+    val remotePort: Int,
+    val protocol: String,
+    val blocked: Boolean,
+    val timestamp: Long,
 )
 
 @Entity(tableName = "rewrite_rules")

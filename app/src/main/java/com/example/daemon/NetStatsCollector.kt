@@ -7,14 +7,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object ProcNetLookup {
 
-    data class ConntrackTuple(
+    data class ActiveSocket(
+        val uid: Int,
         val protocol: String,
-        val srcIp: String,
-        val srcPort: Int,
-        val dstIp: String,
-        val dstPort: Int,
-        val origBytes: Long,
-        val replyBytes: Long,
+        val remoteIp: String,
+        val remotePort: Int,
+        val localPort: Int,
+        val stateCode: String,
     )
 
     fun findUidForLocalPort(localPort: Int, isUdp: Boolean): Int {
@@ -47,38 +46,49 @@ object ProcNetLookup {
 
     fun findOriginalDestination(clientPort: Int): Pair<String, Int>? {
         val file = File("/proc/net/nf_conntrack")
-        if (!file.canRead()) return null
-        val targetSport = "sport=$clientPort"
-        var best: Pair<String, Int>? = null
-        runCatching {
-            file.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    if (!line.contains("tcp") || !line.contains(targetSport)) continue
-                    val tokens = line.trim().split(Regex("\\s+"))
-                    var firstDst: String? = null
-                    var firstDport: Int? = null
-                    var firstSport: Int? = null
-                    for (t in tokens) {
-                        when {
-                            t.startsWith("dst=") && firstDst == null -> firstDst = t.removePrefix("dst=")
-                            t.startsWith("sport=") && firstSport == null -> firstSport = t.removePrefix("sport=").toIntOrNull()
-                            t.startsWith("dport=") && firstDport == null -> firstDport = t.removePrefix("dport=").toIntOrNull()
+        if (file.canRead()) {
+            val targetSport = "sport=$clientPort"
+            var best: Pair<String, Int>? = null
+            runCatching {
+                file.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        if (!line.contains("tcp") || !line.contains(targetSport)) continue
+                        val tokens = line.trim().split(Regex("\\s+"))
+                        var firstDst: String? = null
+                        var firstDport: Int? = null
+                        var firstSport: Int? = null
+                        for (t in tokens) {
+                            when {
+                                t.startsWith("dst=") && firstDst == null -> firstDst = t.removePrefix("dst=")
+                                t.startsWith("sport=") && firstSport == null -> firstSport = t.removePrefix("sport=").toIntOrNull()
+                                t.startsWith("dport=") && firstDport == null -> firstDport = t.removePrefix("dport=").toIntOrNull()
+                            }
+                            if (firstDst != null && firstSport != null && firstDport != null) break
                         }
-                        if (firstDst != null && firstSport != null && firstDport != null) break
-                    }
-                    if (firstSport == clientPort && firstDst != null && firstDport != null) {
-                        best = firstDst to firstDport
-                        break
+                        if (firstSport == clientPort && firstDst != null && firstDport != null) {
+                            best = firstDst to firstDport
+                            break
+                        }
                     }
                 }
             }
+            if (best != null) return best
         }
-        return best
+
+        // Fallback: inspect live socket table for matching localPort (helps when nf_conntrack is disabled on GKI)
+        val sock = readActiveSockets().firstOrNull { it.protocol == "TCP" && it.localPort == clientPort }
+        return sock?.let { it.remoteIp to it.remotePort }
     }
 
-    fun readTcpSocketsWithUids(): List<Triple<Int, String, Int>> {
-        val results = mutableListOf<Triple<Int, String, Int>>()
-        for ((path, isV6) in listOf("/proc/net/tcp" to false, "/proc/net/tcp6" to true)) {
+    fun readActiveSockets(): List<ActiveSocket> {
+        val results = mutableListOf<ActiveSocket>()
+        val specs = listOf(
+            Triple("/proc/net/tcp", false, "TCP"),
+            Triple("/proc/net/tcp6", true, "TCP"),
+            Triple("/proc/net/udp", false, "UDP"),
+            Triple("/proc/net/udp6", true, "UDP"),
+        )
+        for ((path, isV6, proto) in specs) {
             val file = File(path)
             if (!file.canRead()) continue
             runCatching {
@@ -87,14 +97,28 @@ object ProcNetLookup {
                         val parts = raw.trim().split(Regex("\\s+"))
                         if (parts.size >= 8) {
                             val state = parts[3]
-                            if (state == "0A" || state == "06") return@forEach // LISTEN or TIME_WAIT
+                            // Skip LISTEN (0A) and TIME_WAIT (06)
+                            if (state == "0A" || state == "06") return@forEach
+                            val loc = parts[1].split(':')
                             val rem = parts[2].split(':')
-                            if (rem.size == 2) {
+                            if (loc.size == 2 && rem.size == 2) {
                                 val ip = decodeProcIp(rem[0], isV6)
-                                val port = rem[1].toIntOrNull(16) ?: 0
+                                val rPort = rem[1].toIntOrNull(16) ?: 0
+                                val lPort = loc[1].toIntOrNull(16) ?: 0
                                 val uid = parts[7].toIntOrNull() ?: -1
-                                if (uid >= 10000 && port > 0 && ip.isNotBlank() && ip != "0.0.0.0" && ip != "::") {
-                                    results.add(Triple(uid, ip, port))
+                                if (uid >= 10000 && rPort > 0 && ip.isNotBlank() &&
+                                    ip != "0.0.0.0" && ip != "::" && ip != "127.0.0.1" && ip != "::1"
+                                ) {
+                                    results.add(
+                                        ActiveSocket(
+                                            uid = uid,
+                                            protocol = proto,
+                                            remoteIp = ip,
+                                            remotePort = rPort,
+                                            localPort = lPort,
+                                            stateCode = state,
+                                        )
+                                    )
                                 }
                             }
                         }
@@ -114,6 +138,7 @@ object ProcNetLookup {
                 }
                 InetAddress.getByAddress(bytes).hostAddress ?: ""
             } else if (isV6 && hex.length == 32) {
+                // Handle IPv4-mapped IPv6 addresses ::ffff:a.b.c.d cleanly
                 val bytes = ByteArray(16)
                 for (word in 0 until 4) {
                     val base = word * 8
@@ -129,13 +154,99 @@ object ProcNetLookup {
     }
 }
 
+/**
+ * Parses modern Android 12–16 multi-line `dumpsys netstats` (`NetworkStatsHistory` with `rxBytes`/`txBytes`)
+ * as well as legacy `rb`/`tb` format and `/proc/net/xt_qtaguid/stats`.
+ */
+object NetstatsDumpParser {
+
+    data class UidBytes(
+        val rxBytes: Long = 0L,
+        val txBytes: Long = 0L,
+    )
+
+    private val uidAttrRegex = Regex("""\buid=(\d+)\b""")
+    private val rxBytesRegex = Regex("""\b(?:rxBytes|rb)=(\d+)\b""")
+    private val txBytesRegex = Regex("""\b(?:txBytes|tb)=(\d+)\b""")
+
+    fun parseDumpsysNetstats(text: String): Map<Int, UidBytes> {
+        val totals = LinkedHashMap<Int, UidBytes>()
+        var currentUid: Int? = null
+        var inXtOrDevNonUidSection = false
+
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+
+            // Detect section boundaries so dev/xt interface summaries don't taint UID state
+            if (line.startsWith("Dev statistics") || line.startsWith("Xt statistics") || line.startsWith("Active interfaces")) {
+                currentUid = null
+                inXtOrDevNonUidSection = true
+                continue
+            }
+            if (line.startsWith("UID statistics") || line.startsWith("UID tag statistics")) {
+                currentUid = null
+                inXtOrDevNonUidSection = false
+                continue
+            }
+            if (inXtOrDevNonUidSection) continue
+
+            // Skip tag != 0x0 sub-buckets so tagged bytes aren't double-counted with tag=0x0
+            if (line.contains("tag=0x") && !line.contains("tag=0x0")) {
+                currentUid = null
+                continue
+            }
+
+            val uidMatch = uidAttrRegex.find(line)
+            if (uidMatch != null) {
+                val parsedUid = uidMatch.groupValues[1].toIntOrNull()
+                currentUid = if (parsedUid != null && parsedUid >= 10000) parsedUid else null
+            }
+
+            val rxMatch = rxBytesRegex.find(line)
+            val txMatch = txBytesRegex.find(line)
+            if (currentUid != null && (rxMatch != null || txMatch != null)) {
+                val rx = rxMatch?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                val tx = txMatch?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                if (rx > 0L || tx > 0L) {
+                    val prev = totals[currentUid] ?: UidBytes()
+                    totals[currentUid] = UidBytes(
+                        rxBytes = prev.rxBytes + rx,
+                        txBytes = prev.txBytes + tx,
+                    )
+                }
+            }
+        }
+        return totals
+    }
+
+    fun parseXtQtaguid(text: String): Map<Int, UidBytes> {
+        val map = LinkedHashMap<Int, UidBytes>()
+        text.lineSequence().drop(1).forEach { line ->
+            val cols = line.trim().split(' ')
+            if (cols.size >= 8) {
+                val uid = cols[3].toIntOrNull() ?: return@forEach
+                val rxBytes = cols[5].toLongOrNull() ?: 0L
+                val txBytes = cols[7].toLongOrNull() ?: 0L
+                if (uid >= 10000) {
+                    val prev = map[uid] ?: UidBytes()
+                    map[uid] = UidBytes(prev.rxBytes + rxBytes, prev.txBytes + txBytes)
+                }
+            }
+        }
+        return map
+    }
+}
+
 class NetStatsCollector(
     private val dnsRelay: DnsRelayServer,
     private val onStatsDelta: (DaemonEvent.NetStatsDelta) -> Unit,
+    private val onSocketObserved: (DaemonEvent.ConnectionObserved) -> Unit = {},
 ) {
     private val running = AtomicBoolean(false)
-    private val lastUidBytes = ConcurrentHashMap<Int, Pair<Long, Long>>()
+    private val lastUidBytes = ConcurrentHashMap<Int, NetstatsDumpParser.UidBytes>()
     private val lastSocketSeen = ConcurrentHashMap<String, Long>()
+    private val reverseDnsCache = ConcurrentHashMap<String, String>()
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -151,46 +262,50 @@ class NetStatsCollector(
         running.set(false)
     }
 
+    fun pollOnceNow() = pollOnce()
+
     private fun pollOnce() {
         val now = System.currentTimeMillis()
-        // 1. Read per-UID rx/tx totals from /proc/net/xt_qtaguid/stats or dumpsys netstats detail
         val currentTotals = readXtQtaguidTotals() ?: readDumpsysUidTotals()
-        val activeUids = mutableMapOf<Int, String>()
 
-        // 2. Inspect active TCP sockets to associate UIDs with remote IPs / DNS domains
-        for ((uid, ip, _) in ProcNetLookup.readTcpSocketsWithUids()) {
-            val domain = dnsRelay.resolveHostForIp(ip) ?: ip
-            activeUids[uid] = domain
-            val key = "$uid:$domain"
-            val prevSeen = lastSocketSeen[key] ?: 0L
+        // 1. Observe live TCP & UDP sockets per UID without attributing whole-app bytes to a random IP
+        val sockets = ProcNetLookup.readActiveSockets()
+        val latestEndpointForUid = HashMap<Int, String>()
+        for (sock in sockets) {
+            val host = dnsRelay.resolveHostForIp(sock.remoteIp)
+                ?: reverseDnsCache[sock.remoteIp]
+                ?: sock.remoteIp
+            latestEndpointForUid[sock.uid] = host
+
+            val dedupKey = "${sock.uid}:${sock.protocol}:${sock.remoteIp}:${sock.remotePort}"
+            val prevSeen = lastSocketSeen[dedupKey] ?: 0L
             if (now - prevSeen > 15_000L) {
-                lastSocketSeen[key] = now
-                if (!currentTotals.containsKey(uid)) {
-                    onStatsDelta(
-                        DaemonEvent.NetStatsDelta(
-                            uid = uid,
-                            domain = domain,
-                            bytesSentDelta = 0L,
-                            bytesReceivedDelta = 0L,
-                            timestamp = now,
-                        )
+                lastSocketSeen[dedupKey] = now
+                onSocketObserved(
+                    DaemonEvent.ConnectionObserved(
+                        uid = sock.uid,
+                        domain = host,
+                        remoteIp = sock.remoteIp,
+                        remotePort = sock.remotePort,
+                        protocol = sock.protocol,
+                        blocked = false,
+                        timestamp = now,
                     )
-                }
+                )
             }
         }
 
-        // 3. Emit deltas for UID byte counters
+        // 2. Emit exact UID rx/tx deltas (separated cleanly from random socket IP)
         for ((uid, totals) in currentTotals) {
-            val (rx, tx) = totals
-            val prev = lastUidBytes.put(uid, rx to tx)
+            val prev = lastUidBytes.put(uid, totals)
             if (prev != null) {
-                val rxDelta = (rx - prev.first).coerceAtLeast(0L)
-                val txDelta = (tx - prev.second).coerceAtLeast(0L)
+                val rxDelta = (totals.rxBytes - prev.rxBytes).coerceAtLeast(0L)
+                val txDelta = (totals.txBytes - prev.txBytes).coerceAtLeast(0L)
                 if (rxDelta > 0L || txDelta > 0L) {
                     onStatsDelta(
                         DaemonEvent.NetStatsDelta(
                             uid = uid,
-                            domain = activeUids[uid] ?: "",
+                            domain = latestEndpointForUid[uid] ?: "",
                             bytesSentDelta = txDelta,
                             bytesReceivedDelta = rxDelta,
                             timestamp = now,
@@ -201,45 +316,24 @@ class NetStatsCollector(
         }
     }
 
-    private fun readXtQtaguidTotals(): Map<Int, Pair<Long, Long>>? {
+    private fun readXtQtaguidTotals(): Map<Int, NetstatsDumpParser.UidBytes>? {
         val file = File("/proc/net/xt_qtaguid/stats")
         if (!file.canRead()) return null
-        val map = mutableMapOf<Int, Pair<Long, Long>>()
-        runCatching {
-            file.bufferedReader().useLines { lines ->
-                lines.drop(1).forEach { line ->
-                    val cols = line.trim().split(' ')
-                    if (cols.size >= 8) {
-                        val uid = cols[3].toIntOrNull() ?: return@forEach
-                        val rxBytes = cols[5].toLongOrNull() ?: 0L
-                        val txBytes = cols[7].toLongOrNull() ?: 0L
-                        if (uid >= 10000) {
-                            val prev = map[uid] ?: (0L to 0L)
-                            map[uid] = (prev.first + rxBytes) to (prev.second + txBytes)
-                        }
-                    }
-                }
-            }
-        }
-        return map
+        return runCatching { NetstatsDumpParser.parseXtQtaguid(file.readText()) }.getOrNull()
     }
 
-    private fun readDumpsysUidTotals(): Map<Int, Pair<Long, Long>> {
-        val map = mutableMapOf<Int, Pair<Long, Long>>()
-        runCatching {
-            val proc = ProcessBuilder("dumpsys", "netstats").redirectErrorStream(true).start()
+    private fun readDumpsysUidTotals(): Map<Int, NetstatsDumpParser.UidBytes> {
+        return runCatching {
+            val proc = ProcessBuilder("dumpsys", "netstats", "detail").redirectErrorStream(true).start()
             val text = proc.inputStream.bufferedReader().use { it.readText() }
             proc.waitFor()
-            val regex = Regex("""uid=(\d+)\s+.*?rb=(\d+)\s+.*?tb=(\d+)""")
-            for (match in regex.findAll(text)) {
-                val uid = match.groupValues[1].toIntOrNull() ?: continue
-                if (uid < 10000) continue
-                val rb = match.groupValues[2].toLongOrNull() ?: 0L
-                val tb = match.groupValues[3].toLongOrNull() ?: 0L
-                val prev = map[uid] ?: (0L to 0L)
-                map[uid] = (prev.first + rb) to (prev.second + tb)
-            }
-        }
-        return map
+            val detailParsed = NetstatsDumpParser.parseDumpsysNetstats(text)
+            if (detailParsed.isNotEmpty()) return@runCatching detailParsed
+
+            val procFallback = ProcessBuilder("dumpsys", "netstats").redirectErrorStream(true).start()
+            val fallbackText = procFallback.inputStream.bufferedReader().use { it.readText() }
+            procFallback.waitFor()
+            NetstatsDumpParser.parseDumpsysNetstats(fallbackText)
+        }.getOrDefault(emptyMap())
     }
 }

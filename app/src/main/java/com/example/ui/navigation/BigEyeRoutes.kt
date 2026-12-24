@@ -12,7 +12,10 @@ data object AppsRoute
 data class AppDetailRoute(val uid: Int)
 
 @Serializable
-data object CaptureRoute
+data object ActivityRoute
+
+@Serializable
+data object InspectorRoute
 
 @Serializable
 data class FlowDetailRoute(val flowId: Long)

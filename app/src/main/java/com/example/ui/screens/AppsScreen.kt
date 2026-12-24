@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,25 +13,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Launch
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,8 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,10 +42,12 @@ import com.example.R
 import com.example.data.InstalledAppInfo
 import com.example.data.local.AppInspectionPolicyEntity
 import com.example.data.local.AppMonitorStatsEntity
+import com.example.root.RootStatus
 import com.example.ui.common.BadgedAppAvatar
-import com.example.ui.common.BigEyeFlexibleTopBar
+import com.example.ui.common.BigEyeTopSearchHeader
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
+import com.example.ui.common.TouchPointMenuBox
 import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.theme.MonoCodeStyle
@@ -66,11 +61,11 @@ private data class AppRowUiModel(
     val policy: AppInspectionPolicyEntity?,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppsScreen(
     viewModel: BigEyeViewModel,
     onOpenAppDetail: (Int) -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val apps by viewModel.installedApps.collectAsStateWithLifecycle()
     val statsList by viewModel.appStats.collectAsStateWithLifecycle()
@@ -79,9 +74,10 @@ fun AppsScreen(
     val searchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
     val filterMode by viewModel.appFilterMode.collectAsStateWithLifecycle()
     val sortMode by viewModel.appSortMode.collectAsStateWithLifecycle()
+    val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
+    val daemonState by viewModel.daemonState.collectAsStateWithLifecycle()
 
     var sortMenuOpen by remember { mutableStateOf(false) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     val rows = remember(apps, statsList, policiesList, prefs.showSystemApps, searchQuery, filterMode, sortMode) {
         val statsMap = statsList.associateBy { it.uid }
@@ -95,8 +91,11 @@ fun AppsScreen(
                 policy = policyMap[app.uid],
             )
         }.filter { row ->
+            val hasActivity = (row.stats?.bytesSent ?: 0L) + (row.stats?.bytesReceived ?: 0L) > 0L ||
+                (row.stats?.blockedCount ?: 0) > 0 || (row.stats?.flowCount ?: 0) > 0
             val matchesFilter = when (filterMode) {
-                AppFilterMode.ALL -> prefs.showSystemApps || !row.app.isSystem || row.policy?.inspectHttps == true
+                AppFilterMode.ALL -> prefs.showSystemApps || !row.app.isSystem || row.policy?.inspectHttps == true || row.policy?.blockNetwork == true
+                AppFilterMode.ACTIVE -> hasActivity && (prefs.showSystemApps || !row.app.isSystem)
                 AppFilterMode.INSPECTED -> row.policy?.inspectHttps == true
                 AppFilterMode.BLOCKED -> row.policy?.blockNetwork == true
                 AppFilterMode.SYSTEM -> row.app.isSystem
@@ -121,14 +120,19 @@ fun AppsScreen(
         )
     }
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        topBar = {
-            BigEyeFlexibleTopBar(
-                title = { Text(stringResource(R.string.apps_title)) },
-                subtitle = "${rows.size} packages",
-                actions = {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BigEyeTopSearchHeader(
+            query = searchQuery,
+            onQueryChange = viewModel::setAppSearchQuery,
+            placeholder = stringResource(R.string.apps_search_hint),
+            testTag = "apps_search_input",
+            onOpenSettings = onOpenSettings,
+            settingsBadge = rootStatus == RootStatus.DENIED || (rootStatus == RootStatus.GRANTED && !daemonState.running),
+            extraActions = {
+                Box {
                     IconButton(
                         onClick = { sortMenuOpen = true },
                         modifier = Modifier.testTag("apps_sort_button"),
@@ -159,94 +163,108 @@ fun AppsScreen(
                             onClick = { viewModel.setAppSortMode(AppSortMode.NAME); sortMenuOpen = false },
                         )
                     }
-                },
-                scrollBehavior = scrollBehavior,
-            )
-        },
-    ) { padding ->
-        Column(
+                }
+            },
+        )
+
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+                .fillMaxWidth()
+                .widthIn(max = 840.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = filterMode == AppFilterMode.ALL,
+                onClick = { viewModel.setAppFilterMode(AppFilterMode.ALL) },
+                label = { Text(stringResource(R.string.filter_all)) },
+                modifier = Modifier.testTag("app_filter_all"),
+            )
+            FilterChip(
+                selected = filterMode == AppFilterMode.ACTIVE,
+                onClick = { viewModel.setAppFilterMode(AppFilterMode.ACTIVE) },
+                label = { Text(stringResource(R.string.filter_active)) },
+                modifier = Modifier.testTag("app_filter_active"),
+            )
+            FilterChip(
+                selected = filterMode == AppFilterMode.INSPECTED,
+                onClick = { viewModel.setAppFilterMode(AppFilterMode.INSPECTED) },
+                label = { Text(stringResource(R.string.filter_inspected)) },
+                modifier = Modifier.testTag("app_filter_inspected"),
+            )
+            FilterChip(
+                selected = filterMode == AppFilterMode.BLOCKED,
+                onClick = { viewModel.setAppFilterMode(AppFilterMode.BLOCKED) },
+                label = { Text(stringResource(R.string.filter_blocked)) },
+                modifier = Modifier.testTag("app_filter_blocked"),
+            )
+            FilterChip(
+                selected = filterMode == AppFilterMode.SYSTEM,
+                onClick = { viewModel.setAppFilterMode(AppFilterMode.SYSTEM) },
+                label = { Text(stringResource(R.string.filter_system)) },
+                modifier = Modifier.testTag("app_filter_system"),
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(SegmentedGap),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            TextField(
-                value = searchQuery,
-                onValueChange = viewModel::setAppSearchQuery,
-                placeholder = { Text(stringResource(R.string.apps_search_hint)) },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.setAppSearchQuery("") }) {
-                            Icon(Icons.Outlined.Clear, contentDescription = stringResource(R.string.cd_clear))
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = CircleShape,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 720.dp)
-                    .padding(horizontal = 16.dp)
-                    .testTag("apps_search_input"),
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 720.dp)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = filterMode == AppFilterMode.ALL,
-                    onClick = { viewModel.setAppFilterMode(AppFilterMode.ALL) },
-                    label = { Text(stringResource(R.string.filter_all)) },
-                    modifier = Modifier.testTag("app_filter_all"),
-                )
-                FilterChip(
-                    selected = filterMode == AppFilterMode.INSPECTED,
-                    onClick = { viewModel.setAppFilterMode(AppFilterMode.INSPECTED) },
-                    label = { Text(stringResource(R.string.filter_inspected)) },
-                    modifier = Modifier.testTag("app_filter_inspected"),
-                )
-                FilterChip(
-                    selected = filterMode == AppFilterMode.BLOCKED,
-                    onClick = { viewModel.setAppFilterMode(AppFilterMode.BLOCKED) },
-                    label = { Text(stringResource(R.string.filter_blocked)) },
-                    modifier = Modifier.testTag("app_filter_blocked"),
-                )
-                FilterChip(
-                    selected = filterMode == AppFilterMode.SYSTEM,
-                    onClick = { viewModel.setAppFilterMode(AppFilterMode.SYSTEM) },
-                    label = { Text(stringResource(R.string.filter_system)) },
-                    modifier = Modifier.testTag("app_filter_system"),
-                )
-            }
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(SegmentedGap),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                itemsIndexed(rows, key = { _, it -> "${it.app.uid}:${it.app.packageName}" }) { index, row ->
-                    val badge = when {
-                        row.policy?.blockNetwork == true -> Icons.Outlined.Block
-                        row.policy?.inspectHttps == true -> Icons.Outlined.LockOpen
-                        else -> null
-                    }
+            itemsIndexed(rows, key = { _, it -> "${it.app.uid}:${it.app.packageName}" }) { index, row ->
+                val isBlocked = row.policy?.blockNetwork == true
+                val isInspecting = row.policy?.inspectHttps == true
+                val badge = when {
+                    isBlocked -> Icons.Outlined.Block
+                    isInspecting -> Icons.Outlined.LockOpen
+                    else -> null
+                }
+                TouchPointMenuBox(
+                    onClick = { onOpenAppDetail(row.app.uid) },
+                    modifier = Modifier
+                        .widthIn(max = 840.dp)
+                        .animatedRow(this)
+                        .testTag("app_card_${row.app.packageName}"),
+                    menuContent = { dismiss ->
+                        DropdownMenuItem(
+                            text = { Text(if (isBlocked) "Unblock Network" else "Block Network") },
+                            leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
+                            onClick = {
+                                viewModel.toggleAppNetworkBlock(row.app.uid, row.app.packageName)
+                                dismiss()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isInspecting) "Disable HTTPS Inspection" else "Inspect HTTPS") },
+                            leadingIcon = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
+                            onClick = {
+                                viewModel.toggleAppHttpsInspect(row.app.uid, row.app.packageName)
+                                dismiss()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.cd_open_app)) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Launch, contentDescription = null) },
+                            onClick = {
+                                viewModel.launchApp(row.app.packageName)
+                                dismiss()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Inspect Details") },
+                            leadingIcon = { Icon(Icons.Outlined.Visibility, contentDescription = null) },
+                            onClick = {
+                                onOpenAppDetail(row.app.uid)
+                                dismiss()
+                            },
+                        )
+                    },
+                ) {
                     SegmentedListItem(
                         index = index,
                         count = rows.size,
-                        onClick = { onOpenAppDetail(row.app.uid) },
                         headline = {
                             Text(row.app.appName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         },
@@ -255,15 +273,16 @@ fun AppsScreen(
                                 packageName = row.app.packageName,
                                 appName = row.app.appName,
                                 badgeIcon = badge,
-                                badgeWarning = row.policy?.blockNetwork == true,
+                                badgeWarning = isBlocked,
                             )
                         },
                         supportingContent = {
                             val domains = row.stats?.domainCount ?: 0
-                            val summary = if (domains > 0) {
-                                "${row.app.packageName} • $domains domains"
-                            } else {
-                                "${row.app.packageName} • UID ${row.app.uid}"
+                            val blocked = row.stats?.blockedCount ?: 0
+                            val summary = buildString {
+                                append(row.app.packageName)
+                                if (domains > 0) append(" • $domains hosts") else append(" • UID ${row.app.uid}")
+                                if (blocked > 0) append(" • $blocked blocked")
                             }
                             Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         },
@@ -281,10 +300,6 @@ fun AppsScreen(
                                 )
                             }
                         },
-                        modifier = Modifier
-                            .widthIn(max = 720.dp)
-                            .animatedRow(this)
-                            .testTag("app_card_${row.app.packageName}"),
                     )
                 }
             }

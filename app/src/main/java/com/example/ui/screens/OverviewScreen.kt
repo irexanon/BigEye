@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,43 +18,33 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.Launch
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Http
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Radar
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -62,11 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.root.RootStatus
-import com.example.ui.common.ActivityBucketUi
 import com.example.ui.common.BadgedAppAvatar
-import com.example.ui.common.BigEyeFlexibleTopBar
 import com.example.ui.common.BigEyeMotion
-import com.example.ui.common.ExpressiveActivityChart
+import com.example.ui.common.BigEyeTopSearchHeader
 import com.example.ui.common.ExpressiveShapeKind
 import com.example.ui.common.FadeThrough
 import com.example.ui.common.InlineEmptyMessage
@@ -76,11 +66,13 @@ import com.example.ui.common.SectionHeader
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
 import com.example.ui.common.ShapedIcon
+import com.example.ui.common.TouchPointMenuBox
 import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.common.formatRelativeTime
 import com.example.ui.theme.MonoCodeStyle
 import com.example.ui.viewmodel.BigEyeViewModel
+import com.example.ui.viewmodel.ConnectionFilterChip
 import com.example.ui.viewmodel.TimeRangeFilter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,101 +80,67 @@ import com.example.ui.viewmodel.TimeRangeFilter
 fun OverviewScreen(
     viewModel: BigEyeViewModel,
     onOpenAppDetail: (Int) -> Unit,
+    onOpenAppsTab: () -> Unit,
+    onOpenTimeline: (ConnectionFilterChip) -> Unit,
+    onOpenInspector: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSetup: () -> Unit,
-    onOpenCapture: () -> Unit,
-    onOpenRules: () -> Unit,
 ) {
     val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
     val daemonState by viewModel.daemonState.collectAsStateWithLifecycle()
-    val caStatus by viewModel.caStatus.collectAsStateWithLifecycle()
-    val xposedStatus by viewModel.xposedStatus.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val selectedRange by viewModel.selectedRange.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.overviewSearchQuery.collectAsStateWithLifecycle()
     val totals by viewModel.trafficTotals.collectAsStateWithLifecycle()
-    val timelineFlows by viewModel.timelineFlows.collectAsStateWithLifecycle()
     val appStats by viewModel.appStats.collectAsStateWithLifecycle()
     val policies by viewModel.policies.collectAsStateWithLifecycle()
-    val rules by viewModel.rules.collectAsStateWithLifecycle()
+    val domainRules by viewModel.domainRules.collectAsStateWithLifecycle()
+    val recentConnections by viewModel.recentConnections.collectAsStateWithLifecycle()
 
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val haptic = LocalHapticFeedback.current
-    var selectedBucketIdx by remember { mutableStateOf<Int?>(null) }
-
     val policyMap = remember(policies) { policies.associateBy { it.uid } }
 
-    val chartBuckets = remember(timelineFlows, selectedRange) {
-        val bucketCount = 12
-        val windowMs = selectedRange.durationMs ?: 86_400_000L
-        val step = (windowMs / bucketCount).coerceAtLeast(1L)
-        val now = System.currentTimeMillis()
-        val sent = LongArray(bucketCount)
-        val recv = LongArray(bucketCount)
-        val count = IntArray(bucketCount)
-        for (f in timelineFlows) {
-            val age = (now - f.timestamp).coerceIn(0L, windowMs - 1L)
-            val idx = (bucketCount - 1 - (age / step).toInt()).coerceIn(0, bucketCount - 1)
-            sent[idx] += f.bytesSent
-            recv[idx] += f.bytesReceived
-            count[idx] += 1
-        }
-        val labels = when (selectedRange) {
-            TimeRangeFilter.ONE_HOUR -> List(bucketCount) { i -> if (i == bucketCount - 1) "Now" else "-${(bucketCount - 1 - i) * 5}m" }
-            TimeRangeFilter.SEVEN_DAYS -> List(bucketCount) { i -> if (i == bucketCount - 1) "Now" else "-${((bucketCount - 1 - i) * 14)}h" }
-            else -> List(bucketCount) { i -> if (i == bucketCount - 1) "Now" else "-${(bucketCount - 1 - i) * 2}h" }
-        }
-        List(bucketCount) { idx ->
-            ActivityBucketUi(
-                index = idx,
-                label = labels[idx],
-                sentBytes = sent[idx],
-                receivedBytes = recv[idx],
-                flowCount = count[idx],
-            )
-        }
+    val activeApps = remember(appStats, searchQuery) {
+        val q = searchQuery.trim()
+        appStats.filter { stat ->
+            val hasData = stat.bytesSent > 0L || stat.bytesReceived > 0L || stat.blockedCount > 0 || stat.flowCount > 0
+            val matchesQuery = q.isEmpty() ||
+                stat.appName.contains(q, ignoreCase = true) ||
+                stat.packageName.contains(q, ignoreCase = true) ||
+                stat.lastDomain.contains(q, ignoreCase = true)
+            (q.isNotEmpty() || hasData) && matchesQuery
+        }.take(15)
     }
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        topBar = {
-            BigEyeFlexibleTopBar(
-                title = { Text(stringResource(R.string.overview_title)) },
-                subtitle = stringResource(R.string.overview_subtitle),
-                actions = {
-                    IconButton(
-                        onClick = onOpenSetup,
-                        modifier = Modifier.testTag("open_setup_action"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Security,
-                            contentDescription = stringResource(R.string.cd_setup),
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("settings_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = stringResource(R.string.cd_settings),
-                        )
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-            )
-        },
-    ) { padding ->
+    val topDomainsSummary = remember(recentConnections) {
+        recentConnections
+            .mapNotNull { it.domain.takeIf { d -> d.isNotBlank() } }
+            .distinct()
+            .take(3)
+            .joinToString(", ")
+    }
+
+    val inspectedAppsCount = remember(policies) { policies.count { it.inspectHttps } }
+    val blockedAppsCount = remember(policies) { policies.count { it.blockNetwork } }
+    val needsAttention = rootStatus == RootStatus.DENIED || (rootStatus == RootStatus.GRANTED && !daemonState.running)
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        BigEyeTopSearchHeader(
+            query = searchQuery,
+            onQueryChange = viewModel::setOverviewSearchQuery,
+            placeholder = stringResource(R.string.overview_search_hint),
+            testTag = "overview_search_input",
+            onOpenSettings = onOpenSettings,
+            settingsBadge = needsAttention,
+        )
+
         PullToRefreshBox(
             isRefreshing = rootStatus == RootStatus.CHECKING,
             onRefresh = { viewModel.refreshDiagnostics() },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -190,7 +148,7 @@ fun OverviewScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 720.dp),
+                            .widthIn(max = 840.dp),
                     ) {
                         Reveal(rootStatus == RootStatus.DENIED) {
                             StatusNoticeCard(
@@ -203,23 +161,12 @@ fun OverviewScreen(
                                 onAction = { viewModel.refreshDiagnostics() },
                             )
                         }
-                        Reveal(rootStatus == RootStatus.GRANTED && !caStatus.installedInApex && !caStatus.installedInSystem) {
-                            StatusNoticeCard(
-                                icon = Icons.Outlined.VerifiedUser,
-                                title = stringResource(R.string.status_ca_missing),
-                                body = stringResource(R.string.status_ca_missing_body),
-                                isError = false,
-                                actionLabel = stringResource(R.string.action_mount_ca),
-                                testTag = "banner_mount_ca_button",
-                                onAction = { viewModel.installSystemCa(prefs.bootCaScriptEnabled) },
-                            )
-                        }
                         Reveal(rootStatus == RootStatus.GRANTED && !daemonState.running) {
                             StatusNoticeCard(
-                                icon = Icons.Outlined.ErrorOutline,
+                                icon = Icons.Outlined.Radar,
                                 title = stringResource(R.string.status_daemon_stopped),
                                 body = daemonState.lastError ?: stringResource(R.string.status_daemon_stopped_body),
-                                isError = true,
+                                isError = daemonState.lastError != null,
                                 actionLabel = stringResource(R.string.action_start_engine),
                                 testTag = "banner_start_engine_button",
                                 onAction = { viewModel.toggleRootEngine() },
@@ -232,10 +179,11 @@ fun OverviewScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 720.dp)
+                            .widthIn(max = 840.dp)
                             .horizontalScroll(rememberScrollState())
                             .padding(bottom = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TimeRangeFilter.entries.forEach { range ->
                             val label = when (range) {
@@ -248,7 +196,6 @@ fun OverviewScreen(
                                 selected = selectedRange == range,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedBucketIdx = null
                                     viewModel.setTimeRange(range)
                                 },
                                 label = { Text(label) },
@@ -259,193 +206,247 @@ fun OverviewScreen(
                 }
 
                 item(key = "hero_card") {
-                    TrafficHeroCard(
-                        totalSent = totals.totalSent,
-                        totalReceived = totals.totalReceived,
-                        flowCount = totals.totalFlows,
-                        pinningAlerts = totals.pinningErrors,
-                        daemonRunning = daemonState.running,
-                        topApps = appStats.take(5).map { it.packageName to it.appName },
-                        extraAppCount = (appStats.size - 5).coerceAtLeast(0),
-                        onToggleEngine = { viewModel.toggleRootEngine() },
-                        onClick = onOpenCapture,
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 720.dp)
-                            .padding(bottom = 8.dp),
-                    )
-                }
-
-                item(key = "timeline_header") {
-                    val selectedBucket = selectedBucketIdx?.let { chartBuckets.getOrNull(it) }
-                    SectionHeader(
-                        title = stringResource(R.string.section_throughput),
-                        trailing = selectedBucket?.let {
-                            "${it.label}: ↑${formatBytes(it.sentBytes)} ↓${formatBytes(it.receivedBytes)}"
-                        },
-                        modifier = Modifier.widthIn(max = 720.dp),
-                    )
-                }
-
-                item(key = "timeline_chart") {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceBright,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 720.dp)
+                            .widthIn(max = 840.dp)
                             .padding(bottom = 8.dp),
                     ) {
-                        ExpressiveActivityChart(
-                            buckets = chartBuckets,
-                            selectedIndex = selectedBucketIdx,
-                            onSelectIndex = { selectedBucketIdx = it },
-                            modifier = Modifier.padding(16.dp),
+                        val wide = maxWidth >= 600.dp
+                        NetworkHeroCard(
+                            activeAppCount = activeApps.size,
+                            totalSent = totals.totalSent,
+                            totalReceived = totals.totalReceived,
+                            blockedCount = totals.blockedCount,
+                            topApps = activeApps.take(5).map { it.packageName to it.appName },
+                            extraAppCount = (activeApps.size - 5).coerceAtLeast(0),
+                            topDomainsSummary = topDomainsSummary,
+                            wide = wide,
+                            onClick = { onOpenTimeline(ConnectionFilterChip.ALL) },
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
 
-                item(key = "shortcuts_header") {
+                item(key = "breakdown_header") {
                     SectionHeader(
-                        title = stringResource(R.string.section_shortcuts),
-                        modifier = Modifier.widthIn(max = 720.dp),
+                        title = stringResource(R.string.overview_breakdown_title),
+                        trailing = "3",
+                        modifier = Modifier.widthIn(max = 840.dp),
                     )
                 }
 
-                item(key = "shortcuts_group") {
-                    Column(
+                item(key = "breakdown_categories") {
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 720.dp)
+                            .widthIn(max = 840.dp)
                             .padding(bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     ) {
-                        SegmentedListItem(
-                            index = 0,
-                            count = 3,
-                            onClick = onOpenCapture,
-                            leadingContent = {
-                                ShapedIcon(
-                                    icon = Icons.Outlined.Http,
-                                    shapeKind = ExpressiveShapeKind.CLOVER_4,
-                                )
-                            },
-                            supportingContent = {
-                                Text("${totals.totalFlows} flows • ${totals.pinningErrors} pinning alerts")
-                            },
-                            headline = { Text(stringResource(R.string.shortcut_capture_title)) },
-                            modifier = Modifier.testTag("shortcut_capture_row"),
+                        val columns = if (maxWidth >= 600.dp) 2 else 1
+                        val items = listOf(
+                            BreakdownRowModel(
+                                title = stringResource(R.string.overview_cat_connections),
+                                summary = "${recentConnections.size} recent sockets & DNS lookups",
+                                icon = Icons.Outlined.Dns,
+                                shapeKind = ExpressiveShapeKind.COOKIE_9,
+                                tag = "overview_cat_connections",
+                                onClick = { onOpenTimeline(ConnectionFilterChip.ALL) },
+                            ),
+                            BreakdownRowModel(
+                                title = stringResource(R.string.overview_cat_firewall),
+                                summary = "$blockedAppsCount blocked apps • ${domainRules.size} domain blocks",
+                                icon = Icons.Outlined.Shield,
+                                shapeKind = ExpressiveShapeKind.COOKIE_4,
+                                tag = "overview_cat_firewall",
+                                onClick = { onOpenTimeline(ConnectionFilterChip.BLOCKED) },
+                            ),
+                            BreakdownRowModel(
+                                title = stringResource(R.string.overview_cat_inspector),
+                                summary = if (prefs.globalCaptureAll) {
+                                    "Global capture active • ${totals.totalFlows} flows"
+                                } else {
+                                    "$inspectedAppsCount inspected apps • ${totals.totalFlows} HTTPS flows"
+                                },
+                                icon = Icons.Outlined.Http,
+                                shapeKind = ExpressiveShapeKind.CLOVER_4,
+                                tag = "overview_cat_inspector",
+                                onClick = onOpenInspector,
+                            ),
                         )
 
-                        SegmentedListItem(
-                            index = 1,
-                            count = 3,
-                            onClick = onOpenSetup,
-                            leadingContent = {
-                                ShapedIcon(
-                                    icon = Icons.Outlined.Security,
-                                    shapeKind = ExpressiveShapeKind.GEM,
-                                )
-                            },
-                            supportingContent = {
-                                val rootTxt = if (rootStatus == RootStatus.GRANTED) "Root OK" else "No Root"
-                                val caTxt = if (caStatus.installedInApex || caStatus.installedInSystem) "CA Mounted" else "CA Missing"
-                                val lspTxt = if (xposedStatus.isServiceBound) "${xposedStatus.scopedPackages.size} LSPosed scoped" else "LSPosed idle"
-                                Text("$rootTxt • $caTxt • $lspTxt")
-                            },
-                            headline = { Text(stringResource(R.string.shortcut_setup_title)) },
-                            modifier = Modifier.testTag("open_ca_setup_button"),
-                        )
-
-                        SegmentedListItem(
-                            index = 2,
-                            count = 3,
-                            onClick = onOpenRules,
-                            leadingContent = {
-                                ShapedIcon(
-                                    icon = Icons.Outlined.Tune,
-                                    shapeKind = ExpressiveShapeKind.COOKIE_4,
-                                )
-                            },
-                            supportingContent = {
-                                val enabledCount = rules.count { it.enabled }
-                                Text("$enabledCount active of ${rules.size} rules")
-                            },
-                            headline = { Text(stringResource(R.string.shortcut_rules_title)) },
-                            modifier = Modifier.testTag("shortcut_rules_row"),
-                        )
+                        if (columns == 1) {
+                            Column(verticalArrangement = Arrangement.spacedBy(SegmentedGap)) {
+                                items.forEachIndexed { idx, row ->
+                                    SegmentedListItem(
+                                        index = idx,
+                                        count = items.size,
+                                        onClick = row.onClick,
+                                        leadingContent = { ShapedIcon(icon = row.icon, shapeKind = row.shapeKind) },
+                                        headline = { Text(row.title) },
+                                        supportingContent = {
+                                            Text(row.summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        },
+                                        modifier = Modifier.testTag(row.tag),
+                                    )
+                                }
+                            }
+                        } else {
+                            val chunks = items.chunked(2)
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                chunks.forEach { chunk ->
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(SegmentedGap),
+                                    ) {
+                                        chunk.forEachIndexed { idx, row ->
+                                            SegmentedListItem(
+                                                index = idx,
+                                                count = chunk.size,
+                                                onClick = row.onClick,
+                                                leadingContent = { ShapedIcon(icon = row.icon, shapeKind = row.shapeKind) },
+                                                headline = { Text(row.title) },
+                                                supportingContent = {
+                                                    Text(row.summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                },
+                                                modifier = Modifier.testTag(row.tag),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
                 item(key = "top_apps_header") {
-                    SectionHeader(
-                        title = stringResource(R.string.section_top_apps),
-                        trailing = "${appStats.size} tracked",
-                        modifier = Modifier.widthIn(max = 720.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 840.dp)
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.section_top_apps),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = stringResource(R.string.overview_see_all),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable { onOpenAppsTab() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
                 }
 
-                if (appStats.isEmpty()) {
+                if (activeApps.isEmpty()) {
                     item(key = "empty_overview") {
                         InlineEmptyMessage(
                             title = stringResource(R.string.empty_overview_title),
                             body = stringResource(R.string.empty_overview_body),
                             icon = Icons.Outlined.Radar,
-                            actionLabel = stringResource(R.string.action_open_setup),
-                            onAction = onOpenSetup,
-                            modifier = Modifier.widthIn(max = 720.dp),
+                            actionLabel = if (rootStatus == RootStatus.GRANTED && !daemonState.running) {
+                                stringResource(R.string.action_start_engine)
+                            } else {
+                                stringResource(R.string.nav_apps)
+                            },
+                            onAction = {
+                                if (rootStatus == RootStatus.GRANTED && !daemonState.running) {
+                                    viewModel.toggleRootEngine()
+                                } else {
+                                    onOpenAppsTab()
+                                }
+                            },
+                            modifier = Modifier.widthIn(max = 840.dp),
                         )
                     }
                 } else {
-                    val topSlice = appStats.take(10)
-                    itemsIndexed(topSlice, key = { _, item -> item.uid }) { index, stat ->
+                    itemsIndexed(activeApps, key = { _, item -> item.uid }) { index, stat ->
                         val policy = policyMap[stat.uid]
+                        val isBlocked = policy?.blockNetwork == true
+                        val isInspected = policy?.inspectHttps == true
                         val badge = when {
-                            policy?.blockNetwork == true -> Icons.Outlined.Block
-                            policy?.inspectHttps == true -> Icons.Outlined.LockOpen
+                            isBlocked -> Icons.Outlined.Block
+                            isInspected -> Icons.Outlined.LockOpen
                             else -> null
                         }
-                        SegmentedListItem(
-                            index = index,
-                            count = topSlice.size,
+                        TouchPointMenuBox(
                             onClick = { onOpenAppDetail(stat.uid) },
-                            leadingContent = {
-                                BadgedAppAvatar(
-                                    packageName = stat.packageName,
-                                    appName = stat.appName,
-                                    badgeIcon = badge,
-                                    badgeWarning = policy?.blockNetwork == true,
-                                )
-                            },
-                            supportingContent = {
-                                Text(
-                                    text = "${stat.lastDomain.ifBlank { stat.packageName }} • ${formatRelativeTime(stat.lastActiveAt)}",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            trailingContent = {
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = "↑ ${formatBytes(stat.bytesSent)}",
-                                        style = MonoCodeStyle,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = "↓ ${formatBytes(stat.bytesReceived)}",
-                                        style = MonoCodeStyle,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                    )
-                                }
-                            },
-                            headline = {
-                                Text(stat.appName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
                             modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .animatedRow(this)
-                                .testTag("top_app_${stat.uid}"),
-                        )
+                                .widthIn(max = 840.dp)
+                                .animatedRow(this),
+                            menuContent = { dismiss ->
+                                DropdownMenuItem(
+                                    text = { Text(if (isBlocked) "Allow network" else "Block all network") },
+                                    leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
+                                    onClick = {
+                                        dismiss()
+                                        viewModel.toggleAppNetworkBlock(stat.uid, stat.packageName)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isInspected) "Disable HTTPS inspect" else "Inspect HTTPS") },
+                                    leadingIcon = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
+                                    onClick = {
+                                        dismiss()
+                                        viewModel.toggleAppHttpsInspect(stat.uid, stat.packageName)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Launch app") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Launch, contentDescription = null) },
+                                    onClick = {
+                                        dismiss()
+                                        viewModel.launchApp(stat.packageName)
+                                    },
+                                )
+                            },
+                        ) {
+                            SegmentedListItem(
+                                index = index,
+                                count = activeApps.size,
+                                leadingContent = {
+                                    BadgedAppAvatar(
+                                        packageName = stat.packageName,
+                                        appName = stat.appName,
+                                        badgeIcon = badge,
+                                        badgeWarning = isBlocked,
+                                    )
+                                },
+                                supportingContent = {
+                                    val blockedTxt = if (stat.blockedCount > 0) " • ${stat.blockedCount} blocked" else ""
+                                    Text(
+                                        text = "${stat.lastDomain.ifBlank { stat.packageName }} • ${formatRelativeTime(stat.lastActiveAt)}$blockedTxt",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                trailingContent = {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "↑ ${formatBytes(stat.bytesSent)}",
+                                            style = MonoCodeStyle,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = "↓ ${formatBytes(stat.bytesReceived)}",
+                                            style = MonoCodeStyle,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                        )
+                                    }
+                                },
+                                headline = {
+                                    Text(stat.appName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                },
+                                modifier = Modifier.testTag("top_app_${stat.uid}"),
+                            )
+                        }
                     }
                 }
             }
@@ -453,20 +454,29 @@ fun OverviewScreen(
     }
 }
 
+private data class BreakdownRowModel(
+    val title: String,
+    val summary: String,
+    val icon: ImageVector,
+    val shapeKind: ExpressiveShapeKind,
+    val tag: String,
+    val onClick: () -> Unit,
+)
+
 @Composable
-private fun TrafficHeroCard(
+private fun NetworkHeroCard(
+    activeAppCount: Int,
     totalSent: Long,
     totalReceived: Long,
-    flowCount: Int,
-    pinningAlerts: Int,
-    daemonRunning: Boolean,
+    blockedCount: Int,
     topApps: List<Pair<String, String>>,
     extraAppCount: Int,
-    onToggleEngine: () -> Unit,
+    topDomainsSummary: String,
+    wide: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val active = daemonRunning || totalSent > 0L || totalReceived > 0L || flowCount > 0
+    val active = activeAppCount > 0 || totalSent > 0L || totalReceived > 0L || blockedCount > 0
     val colors = MaterialTheme.colorScheme
     val spec = BigEyeMotion.effectsSpec<Color>()
     val container by animateColorAsState(if (active) colors.primaryContainer else colors.surfaceContainerHigh, spec, label = "heroBg")
@@ -476,7 +486,7 @@ private fun TrafficHeroCard(
 
     Card(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.testTag("overview_hero_card"),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
     ) {
@@ -503,18 +513,56 @@ private fun TrafficHeroCard(
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
             }
 
-            FadeThrough(totalSent + totalReceived to flowCount, kind = { (b, f) -> b > 0L || f > 0 }) { (bytes, flows) ->
-                if (bytes > 0L || flows > 0) {
-                    Row(verticalAlignment = Alignment.Bottom) {
+            FadeThrough(Triple(activeAppCount, totalSent + totalReceived, blockedCount), kind = { (a, b, blk) -> a > 0 || b > 0L || blk > 0 }) { (apps, _, blk) ->
+                if (active) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = apps.toString(),
+                                    style = MaterialTheme.typography.displayMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = stringResource(R.string.overview_apps_unit),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+                                )
+                            }
+                            if (wide && topApps.isNotEmpty()) {
+                                OverlappingIconsRow(
+                                    items = topApps,
+                                    ringColor = container,
+                                    extraCount = extraAppCount,
+                                )
+                            }
+                        }
+
+                        if (!wide && topApps.isNotEmpty()) {
+                            OverlappingIconsRow(
+                                items = topApps,
+                                ringColor = container,
+                                extraCount = extraAppCount,
+                            )
+                        }
+
+                        val statsText = buildList {
+                            add("↑ ${formatBytes(totalSent)}  ↓ ${formatBytes(totalReceived)}")
+                            if (blk > 0) add("$blk blocked")
+                            if (topDomainsSummary.isNotBlank()) add(topDomainsSummary)
+                        }.joinToString("  •  ")
                         Text(
-                            text = formatBytes(bytes),
-                            style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "$flows ${stringResource(R.string.hero_flows_label)}",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(start = 10.dp, bottom = 4.dp),
+                            text = statsText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 } else {
@@ -522,49 +570,6 @@ private fun TrafficHeroCard(
                         text = stringResource(R.string.hero_idle_headline),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-
-            if (topApps.isNotEmpty()) {
-                OverlappingIconsRow(
-                    items = topApps,
-                    ringColor = container,
-                    extraCount = extraAppCount,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "↑ ${formatBytes(totalSent)}  •  ↓ ${formatBytes(totalReceived)}" +
-                        if (pinningAlerts > 0) "  •  $pinningAlerts pin" else "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                Button(
-                    onClick = onToggleEngine,
-                    colors = if (daemonRunning) {
-                        ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError)
-                    } else {
-                        ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary)
-                    },
-                    modifier = Modifier.testTag("start_stop_engine_button"),
-                ) {
-                    Icon(
-                        imageVector = if (daemonRunning) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                        contentDescription = null,
-                    )
-                    Spacer(modifier = Modifier.padding(horizontal = 2.dp))
-                    Text(
-                        if (daemonRunning) stringResource(R.string.action_stop_engine)
-                        else stringResource(R.string.action_start_engine)
                     )
                 }
             }
@@ -590,7 +595,7 @@ private fun StatusNoticeCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
     ) {

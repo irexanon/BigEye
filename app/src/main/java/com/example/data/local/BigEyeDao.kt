@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 data class TrafficTotals(
     val totalSent: Long,
     val totalReceived: Long,
+    val blockedCount: Int,
     val totalFlows: Int,
     val pinningErrors: Int,
 )
@@ -31,13 +32,18 @@ interface BigEyeDao {
 
     @Query(
         """
-        SELECT 
-            COALESCE(SUM(bytesSent), 0) AS totalSent,
-            COALESCE(SUM(bytesReceived), 0) AS totalReceived,
-            COUNT(*) AS totalFlows,
-            COALESCE(SUM(CASE WHEN isPinnedError = 1 THEN 1 ELSE 0 END), 0) AS pinningErrors
-        FROM traffic_flows
-        WHERE timestamp >= :sinceMs
+        SELECT
+            CASE WHEN (SELECT COALESCE(SUM(rxBytes + txBytes), 0) FROM traffic_buckets WHERE bucketStartMs >= :sinceMs) > 0
+                 THEN (SELECT COALESCE(SUM(txBytes), 0) FROM traffic_buckets WHERE bucketStartMs >= :sinceMs)
+                 ELSE (SELECT COALESCE(SUM(bytesSent), 0) FROM traffic_flows WHERE timestamp >= :sinceMs)
+            END AS totalSent,
+            CASE WHEN (SELECT COALESCE(SUM(rxBytes + txBytes), 0) FROM traffic_buckets WHERE bucketStartMs >= :sinceMs) > 0
+                 THEN (SELECT COALESCE(SUM(rxBytes), 0) FROM traffic_buckets WHERE bucketStartMs >= :sinceMs)
+                 ELSE (SELECT COALESCE(SUM(bytesReceived), 0) FROM traffic_flows WHERE timestamp >= :sinceMs)
+            END AS totalReceived,
+            (SELECT COALESCE(SUM(blockedCount), 0) FROM traffic_buckets WHERE bucketStartMs >= :sinceMs) AS blockedCount,
+            (SELECT COUNT(*) FROM traffic_flows WHERE timestamp >= :sinceMs) AS totalFlows,
+            (SELECT COALESCE(SUM(CASE WHEN isPinnedError = 1 THEN 1 ELSE 0 END), 0) FROM traffic_flows WHERE timestamp >= :sinceMs) AS pinningErrors
         """
     )
     fun observeTrafficTotalsSince(sinceMs: Long): Flow<TrafficTotals>
@@ -51,6 +57,39 @@ interface BigEyeDao {
     @Query("DELETE FROM traffic_flows")
     suspend fun clearFlows()
 
+    // Passive 5-minute buckets
+    @Query("SELECT * FROM traffic_buckets WHERE bucketStartMs >= :sinceMs ORDER BY bucketStartMs ASC")
+    fun observeBucketsSince(sinceMs: Long): Flow<List<TrafficBucketEntity>>
+
+    @Query("SELECT * FROM traffic_buckets WHERE uid = :uid AND bucketStartMs >= :sinceMs ORDER BY bucketStartMs ASC")
+    fun observeBucketsForUidSince(uid: Int, sinceMs: Long): Flow<List<TrafficBucketEntity>>
+
+    @Query("SELECT * FROM traffic_buckets WHERE uid = :uid AND bucketStartMs = :bucketStartMs LIMIT 1")
+    suspend fun getBucket(uid: Int, bucketStartMs: Long): TrafficBucketEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBucket(bucket: TrafficBucketEntity)
+
+    @Query("DELETE FROM traffic_buckets")
+    suspend fun clearBuckets()
+
+    // Connection & DNS events
+    @Query("SELECT * FROM connection_events ORDER BY timestamp DESC LIMIT :limit")
+    fun observeRecentConnections(limit: Int = 500): Flow<List<ConnectionEventEntity>>
+
+    @Query("SELECT * FROM connection_events WHERE uid = :uid ORDER BY timestamp DESC LIMIT :limit")
+    fun observeConnectionsForUid(uid: Int, limit: Int = 300): Flow<List<ConnectionEventEntity>>
+
+    @Query("SELECT DISTINCT domain FROM connection_events WHERE remoteIp IN (:ips) AND domain != ''")
+    suspend fun findDomainsSharingIps(ips: List<String>): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertConnectionEvent(event: ConnectionEventEntity): Long
+
+    @Query("DELETE FROM connection_events")
+    suspend fun clearConnectionEvents()
+
+    // Per-app aggregates
     @Query("SELECT * FROM app_monitor_stats ORDER BY (bytesSent + bytesReceived) DESC")
     fun observeAllAppStats(): Flow<List<AppMonitorStatsEntity>>
 
@@ -66,7 +105,8 @@ interface BigEyeDao {
     @Query("DELETE FROM app_monitor_stats")
     suspend fun clearAppStats()
 
-    @Query("SELECT * FROM app_domain_stats WHERE uid = :uid ORDER BY (bytesSent + bytesReceived) DESC")
+    // Domain aggregates
+    @Query("SELECT * FROM app_domain_stats WHERE uid = :uid ORDER BY (bytesSent + bytesReceived + blockedCount * 4096) DESC")
     fun observeDomainsForUid(uid: Int): Flow<List<AppDomainStatsEntity>>
 
     @Query("SELECT * FROM app_domain_stats WHERE uid = :uid AND domain = :domain LIMIT 1")
@@ -81,6 +121,28 @@ interface BigEyeDao {
     @Query("DELETE FROM app_domain_stats")
     suspend fun clearDomainStats()
 
+    // Domain firewall rules
+    @Query("SELECT * FROM domain_rules ORDER BY createdAt DESC")
+    fun observeAllDomainRules(): Flow<List<DomainRuleEntity>>
+
+    @Query("SELECT * FROM domain_rules")
+    suspend fun getAllDomainRules(): List<DomainRuleEntity>
+
+    @Query("SELECT * FROM domain_rules WHERE uid = :uid ORDER BY createdAt DESC")
+    fun observeDomainRulesForUid(uid: Int): Flow<List<DomainRuleEntity>>
+
+    @Query("SELECT * FROM domain_rules WHERE uid = :uid AND domain = :domain LIMIT 1")
+    suspend fun getDomainRule(uid: Int, domain: String): DomainRuleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDomainRule(rule: DomainRuleEntity): Long
+
+    @Query("DELETE FROM domain_rules WHERE id = :id")
+    suspend fun deleteDomainRule(id: Long)
+
+    @Query("DELETE FROM domain_rules WHERE uid = :uid AND domain = :domain")
+    suspend fun deleteDomainRuleByKey(uid: Int, domain: String)
+
     @Transaction
     suspend fun recordFlowWithAggregates(flow: TrafficFlowEntity, isSystem: Boolean) {
         insertFlow(flow)
@@ -94,6 +156,7 @@ interface BigEyeDao {
                     bytesSent = flow.bytesSent,
                     bytesReceived = flow.bytesReceived,
                     hitCount = 1,
+                    blockedCount = 0,
                     lastSeenAt = flow.timestamp,
                 )
             } else {
@@ -117,6 +180,7 @@ interface BigEyeDao {
                     bytesReceived = flow.bytesReceived,
                     flowCount = 1,
                     domainCount = domainCount,
+                    blockedCount = 0,
                     lastDomain = cleanDomain,
                     lastActiveAt = flow.timestamp,
                     isSystem = isSystem,
@@ -125,8 +189,6 @@ interface BigEyeDao {
                 existingApp.copy(
                     packageName = flow.packageName,
                     appName = flow.appName,
-                    bytesSent = existingApp.bytesSent + flow.bytesSent,
-                    bytesReceived = existingApp.bytesReceived + flow.bytesReceived,
                     flowCount = existingApp.flowCount + 1,
                     domainCount = domainCount,
                     lastDomain = cleanDomain,
@@ -148,7 +210,31 @@ interface BigEyeDao {
         timestamp: Long,
         isSystem: Boolean,
     ) {
-        if (bytesSentDelta <= 0L && bytesReceivedDelta <= 0L && domain.isBlank()) return
+        val sent = bytesSentDelta.coerceAtLeast(0L)
+        val recv = bytesReceivedDelta.coerceAtLeast(0L)
+        if (sent <= 0L && recv <= 0L && domain.isBlank()) return
+
+        if (sent > 0L || recv > 0L) {
+            val bucketStart = (timestamp / BUCKET_SIZE_MS) * BUCKET_SIZE_MS
+            val existingBucket = getBucket(uid, bucketStart)
+            upsertBucket(
+                if (existingBucket == null) {
+                    TrafficBucketEntity(
+                        uid = uid,
+                        bucketStartMs = bucketStart,
+                        rxBytes = recv,
+                        txBytes = sent,
+                        blockedCount = 0,
+                    )
+                } else {
+                    existingBucket.copy(
+                        rxBytes = existingBucket.rxBytes + recv,
+                        txBytes = existingBucket.txBytes + sent,
+                    )
+                }
+            )
+        }
+
         if (domain.isNotBlank()) {
             val existingDomain = getDomainStats(uid, domain)
             upsertDomainStats(
@@ -156,21 +242,23 @@ interface BigEyeDao {
                     AppDomainStatsEntity(
                         uid = uid,
                         domain = domain,
-                        bytesSent = bytesSentDelta.coerceAtLeast(0L),
-                        bytesReceived = bytesReceivedDelta.coerceAtLeast(0L),
+                        bytesSent = sent,
+                        bytesReceived = recv,
                         hitCount = 1,
+                        blockedCount = 0,
                         lastSeenAt = timestamp,
                     )
                 } else {
                     existingDomain.copy(
-                        bytesSent = existingDomain.bytesSent + bytesSentDelta.coerceAtLeast(0L),
-                        bytesReceived = existingDomain.bytesReceived + bytesReceivedDelta.coerceAtLeast(0L),
+                        bytesSent = existingDomain.bytesSent + sent,
+                        bytesReceived = existingDomain.bytesReceived + recv,
                         hitCount = existingDomain.hitCount + 1,
                         lastSeenAt = maxOf(existingDomain.lastSeenAt, timestamp),
                     )
                 }
             )
         }
+
         val domainCount = countDomainsForUid(uid)
         val existingApp = getAppStats(uid)
         upsertAppStats(
@@ -179,11 +267,12 @@ interface BigEyeDao {
                     uid = uid,
                     packageName = packageName,
                     appName = appName,
-                    bytesSent = bytesSentDelta.coerceAtLeast(0L),
-                    bytesReceived = bytesReceivedDelta.coerceAtLeast(0L),
+                    bytesSent = sent,
+                    bytesReceived = recv,
                     flowCount = 0,
                     domainCount = domainCount,
-                    lastDomain = domain.ifBlank { existingApp?.lastDomain ?: "" },
+                    blockedCount = 0,
+                    lastDomain = domain,
                     lastActiveAt = timestamp,
                     isSystem = isSystem,
                 )
@@ -191,11 +280,90 @@ interface BigEyeDao {
                 existingApp.copy(
                     packageName = packageName,
                     appName = appName,
-                    bytesSent = existingApp.bytesSent + bytesSentDelta.coerceAtLeast(0L),
-                    bytesReceived = existingApp.bytesReceived + bytesReceivedDelta.coerceAtLeast(0L),
+                    bytesSent = existingApp.bytesSent + sent,
+                    bytesReceived = existingApp.bytesReceived + recv,
                     domainCount = domainCount,
                     lastDomain = domain.ifBlank { existingApp.lastDomain },
                     lastActiveAt = maxOf(existingApp.lastActiveAt, timestamp),
+                    isSystem = isSystem,
+                )
+            }
+        )
+    }
+
+    @Transaction
+    suspend fun recordConnectionWithAggregates(
+        event: ConnectionEventEntity,
+        isSystem: Boolean,
+    ) {
+        insertConnectionEvent(event)
+        val cleanDomain = event.domain.ifBlank { event.remoteIp }
+        if (cleanDomain.isNotBlank()) {
+            val existingDomain = getDomainStats(event.uid, cleanDomain)
+            upsertDomainStats(
+                if (existingDomain == null) {
+                    AppDomainStatsEntity(
+                        uid = event.uid,
+                        domain = cleanDomain,
+                        bytesSent = 0L,
+                        bytesReceived = 0L,
+                        hitCount = 1,
+                        blockedCount = if (event.blocked) 1 else 0,
+                        lastSeenAt = event.timestamp,
+                    )
+                } else {
+                    existingDomain.copy(
+                        hitCount = existingDomain.hitCount + 1,
+                        blockedCount = existingDomain.blockedCount + if (event.blocked) 1 else 0,
+                        lastSeenAt = maxOf(existingDomain.lastSeenAt, event.timestamp),
+                    )
+                }
+            )
+        }
+
+        if (event.blocked) {
+            val bucketStart = (event.timestamp / BUCKET_SIZE_MS) * BUCKET_SIZE_MS
+            val existingBucket = getBucket(event.uid, bucketStart)
+            upsertBucket(
+                if (existingBucket == null) {
+                    TrafficBucketEntity(
+                        uid = event.uid,
+                        bucketStartMs = bucketStart,
+                        rxBytes = 0L,
+                        txBytes = 0L,
+                        blockedCount = 1,
+                    )
+                } else {
+                    existingBucket.copy(blockedCount = existingBucket.blockedCount + 1)
+                }
+            )
+        }
+
+        val domainCount = countDomainsForUid(event.uid)
+        val existingApp = getAppStats(event.uid)
+        upsertAppStats(
+            if (existingApp == null) {
+                AppMonitorStatsEntity(
+                    uid = event.uid,
+                    packageName = event.packageName,
+                    appName = event.appName,
+                    bytesSent = 0L,
+                    bytesReceived = 0L,
+                    flowCount = 0,
+                    domainCount = domainCount,
+                    blockedCount = if (event.blocked) 1 else 0,
+                    lastDomain = cleanDomain,
+                    lastActiveAt = event.timestamp,
+                    isSystem = isSystem,
+                )
+            } else {
+                existingApp.copy(
+                    packageName = event.packageName,
+                    appName = event.appName,
+                    domainCount = domainCount,
+                    blockedCount = existingApp.blockedCount + if (event.blocked) 1 else 0,
+                    lastDomain = cleanDomain.ifBlank { existingApp.lastDomain },
+                    lastActiveAt = maxOf(existingApp.lastActiveAt, event.timestamp),
                     isSystem = isSystem,
                 )
             }
@@ -231,4 +399,8 @@ interface BigEyeDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPolicy(policy: AppInspectionPolicyEntity)
+
+    companion object {
+        const val BUCKET_SIZE_MS = 300_000L // 5-minute buckets
+    }
 }

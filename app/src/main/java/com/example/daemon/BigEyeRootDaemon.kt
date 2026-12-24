@@ -31,7 +31,6 @@ object BigEyeRootDaemon {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        // args: --ipc-port=<port> --token=<token> --proxy-port=<port> --dns-port=<port> --ca-cert=<b64> --ca-key=<b64>
         var ipcPort = 18890
         var proxyPort = 18888
         var dnsPort = 18853
@@ -64,14 +63,26 @@ object BigEyeRootDaemon {
             broadcast(bpEvent)
         }
 
-        val dnsRelay = DnsRelayServer(dnsPort) { uid, domain, _ ->
+        val dnsRelay = DnsRelayServer(dnsPort) { uid, domain, ips, blocked ->
+            val now = System.currentTimeMillis()
             broadcast(
-                DaemonEvent.NetStatsDelta(
+                DaemonEvent.DnsResolved(
                     uid = uid,
                     domain = domain,
-                    bytesSentDelta = 0L,
-                    bytesReceivedDelta = 0L,
-                    timestamp = System.currentTimeMillis(),
+                    ips = ips,
+                    blocked = blocked,
+                    timestamp = now,
+                )
+            )
+            broadcast(
+                DaemonEvent.ConnectionObserved(
+                    uid = uid,
+                    domain = domain,
+                    remoteIp = ips.firstOrNull() ?: "",
+                    remotePort = 53,
+                    protocol = "DNS",
+                    blocked = blocked,
+                    timestamp = now,
                 )
             )
         }
@@ -82,11 +93,14 @@ object BigEyeRootDaemon {
             ruleEngine = ruleEngine,
             dnsRelay = dnsRelay,
             onFlowCaptured = { flow -> broadcast(flow) },
+            onConnectionObserved = { conn -> broadcast(conn) },
         )
 
-        val statsCollector = NetStatsCollector(dnsRelay) { delta ->
-            broadcast(delta)
-        }
+        val statsCollector = NetStatsCollector(
+            dnsRelay = dnsRelay,
+            onStatsDelta = { delta -> broadcast(delta) },
+            onSocketObserved = { conn -> broadcast(conn) },
+        )
 
         dnsRelay.start()
         mitmServer.start()
@@ -95,7 +109,6 @@ object BigEyeRootDaemon {
         val serverSocket = ServerSocket(ipcPort, 8, InetAddress.getByName("127.0.0.1"))
         println("BIGEYE_DAEMON_READY pid=${Process.myPid()} ipc=$ipcPort proxy=$proxyPort dns=$dnsPort")
 
-        // Heartbeat thread
         Thread({
             while (running.get()) {
                 broadcast(
@@ -151,6 +164,16 @@ object BigEyeRootDaemon {
                     is DaemonCommand.UpdateConfig -> {
                         currentConfig = cmd.config
                         ruleEngine.updateRules(cmd.config.rules)
+                        dnsRelay.updateBlockedDomains(
+                            cmd.config.blockedDomains.map {
+                                BlockedDomainRule(
+                                    uid = it.uid,
+                                    domain = it.domain,
+                                    includeSubdomains = it.includeSubdomains,
+                                )
+                            }
+                        )
+                        mitmServer.updateBlockedDomains(cmd.config.blockedDomains)
                         if (cmd.config.caCertPem.isNotBlank() && cmd.config.caKeyPem.isNotBlank()) {
                             runCatching {
                                 mitmServer.updateCertManager(

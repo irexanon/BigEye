@@ -15,6 +15,13 @@ data class DaemonRule(
 )
 
 @Serializable
+data class DaemonDomainBlock(
+    val uid: Int,
+    val domain: String,
+    val includeSubdomains: Boolean = true,
+)
+
+@Serializable
 data class DaemonConfig(
     val proxyPort: Int = 18888,
     val dnsPort: Int = 18853,
@@ -23,6 +30,8 @@ data class DaemonConfig(
     val caKeyPem: String = "",
     val globalCaptureAll: Boolean = false,
     val inspectedUids: Set<Int> = emptySet(),
+    val blockedUids: Set<Int> = emptySet(),
+    val blockedDomains: List<DaemonDomainBlock> = emptyList(),
     val rules: List<DaemonRule> = emptyList(),
 )
 
@@ -102,10 +111,32 @@ sealed interface DaemonEvent {
     ) : DaemonEvent
 
     @Serializable
+    @SerialName("conn")
+    data class ConnectionObserved(
+        val uid: Int,
+        val domain: String,
+        val remoteIp: String,
+        val remotePort: Int,
+        val protocol: String,
+        val blocked: Boolean,
+        val timestamp: Long,
+    ) : DaemonEvent
+
+    @Serializable
+    @SerialName("dns_ips")
+    data class DnsResolved(
+        val uid: Int,
+        val domain: String,
+        val ips: List<String>,
+        val blocked: Boolean,
+        val timestamp: Long,
+    ) : DaemonEvent
+
+    @Serializable
     @SerialName("breakpoint")
     data class BreakpointPaused(
         val interceptId: String,
-        val phase: String, // "REQUEST" or "RESPONSE"
+        val phase: String,
         val uid: Int,
         val method: String,
         val scheme: String,

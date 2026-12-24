@@ -40,9 +40,11 @@ class BigEyeApplication : Application() {
         container = BigEyeContainer(this)
         appScope.launch {
             container.appsRepo.refresh()
-            container.caManager.ensureRootCa()
+            val (certPem, _) = container.caManager.ensureRootCa()
+            container.xposedMonitor.syncCaCertPem(certPem)
             if (container.rootShell.checkRootAccess()) {
                 container.caManager.refreshStatus()
+                container.rootShell.pollPassiveTelemetryOnce()
             }
         }
     }

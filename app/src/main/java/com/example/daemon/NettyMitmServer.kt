@@ -1,6 +1,5 @@
 package com.example.daemon
 
-import io.netty.bootstrap.Bootstrap
 import io.netty.bootstrap.ServerBootstrap
 import io.netty.buffer.ByteBuf
 import io.netty.buffer.Unpooled
@@ -14,7 +13,6 @@ import io.netty.channel.SimpleChannelInboundHandler
 import io.netty.channel.nio.NioEventLoopGroup
 import io.netty.channel.socket.SocketChannel
 import io.netty.channel.socket.nio.NioServerSocketChannel
-import io.netty.channel.socket.nio.NioSocketChannel
 import io.netty.handler.codec.ByteToMessageDecoder
 import io.netty.handler.codec.http.DefaultFullHttpResponse
 import io.netty.handler.codec.http.FullHttpRequest
@@ -23,6 +21,8 @@ import io.netty.handler.codec.http.HttpObjectAggregator
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.netty.handler.codec.http.HttpServerCodec
 import io.netty.handler.codec.http.HttpVersion
+import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame
+import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame
 import io.netty.handler.codec.http.websocketx.WebSocketFrame
 import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler
@@ -42,7 +42,10 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.net.InetSocketAddress
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -52,11 +55,15 @@ class NettyMitmServer(
     private val ruleEngine: MitmRuleEngine,
     private val dnsRelay: DnsRelayServer,
     private val onFlowCaptured: (DaemonEvent.FlowCaptured) -> Unit,
+    private val onConnectionObserved: (DaemonEvent.ConnectionObserved) -> Unit = {},
 ) {
     private val bossGroup = NioEventLoopGroup(1)
     private val workerGroup = NioEventLoopGroup(4)
     private var serverChannel: Channel? = null
     val activeConnections = AtomicInteger(0)
+
+    @Volatile
+    private var blockedDomains: List<DaemonDomainBlock> = emptyList()
 
     private val upstreamClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -69,6 +76,10 @@ class NettyMitmServer(
 
     fun updateCertManager(manager: DynamicCertManager) {
         certManager = manager
+    }
+
+    fun updateBlockedDomains(rules: List<DaemonDomainBlock>) {
+        blockedDomains = rules
     }
 
     fun start() {
@@ -106,6 +117,15 @@ class NettyMitmServer(
         runCatching { workerGroup.shutdownGracefully() }
     }
 
+    private fun isDomainBlocked(uid: Int, host: String): Boolean {
+        val clean = host.lowercase().trimEnd('.')
+        return blockedDomains.any { rule ->
+            if (rule.uid != uid) return@any false
+            val target = rule.domain.lowercase().trimEnd('.')
+            clean == target || (rule.includeSubdomains && clean.endsWith(".$target"))
+        }
+    }
+
     private inner class ProtocolDetectDecoder(
         private val uid: Int,
         private val origHost: String?,
@@ -119,10 +139,26 @@ class NettyMitmServer(
 
             val pipeline = ctx.pipeline()
             if (isTlsClientHello) {
+                var resolvedSniHost: String? = null
                 val sniMapping = Mapping<String, SslContext> { sniHost ->
                     val targetHost = sniHost?.takeIf { it.isNotBlank() }
                         ?: origHost?.let { dnsRelay.resolveHostForIp(it) ?: it }
                         ?: "unknown.host"
+                    resolvedSniHost = targetHost
+                    if (isDomainBlocked(uid, targetHost)) {
+                        onConnectionObserved(
+                            DaemonEvent.ConnectionObserved(
+                                uid = uid,
+                                domain = targetHost,
+                                remoteIp = origHost ?: "",
+                                remotePort = origPort,
+                                protocol = "HTTPS",
+                                blocked = true,
+                                timestamp = System.currentTimeMillis(),
+                            )
+                        )
+                        throw IllegalStateException("Domain $targetHost blocked by BigEye rule")
+                    }
                     val (leafKey, leafChain) = certManager.getOrCreateLeaf(targetHost)
                     SslContextBuilder.forServer(leafKey, *leafChain)
                         .sslProvider(SslProvider.JDK)
@@ -138,13 +174,13 @@ class NettyMitmServer(
                         .build()
                 }
                 pipeline.addLast("sni", SniHandler(sniMapping))
-                pipeline.addLast("tlsObserver", TlsHandshakeObserver(uid, origHost, origPort))
-                pipeline.addLast("alpn", AlpnDispatchHandler(uid, origHost, origPort))
+                pipeline.addLast("tlsObserver", TlsHandshakeObserver(uid, { resolvedSniHost ?: origHost }, origPort))
+                pipeline.addLast("alpn", AlpnDispatchHandler(uid, { resolvedSniHost ?: origHost }, origPort))
             } else {
                 val resolvedHost = origHost?.let { dnsRelay.resolveHostForIp(it) ?: it } ?: ""
                 pipeline.addLast("httpCodec", HttpServerCodec())
                 pipeline.addLast("aggregator", HttpObjectAggregator(8 * 1024 * 1024))
-                pipeline.addLast("mitm", MitmHttpHandler(uid, "http", resolvedHost, origPort, "HTTP/1.1"))
+                pipeline.addLast("mitm", MitmHttpHandler(uid, "http", { resolvedHost }, origPort, "HTTP/1.1"))
             }
             pipeline.remove(this)
         }
@@ -152,34 +188,36 @@ class NettyMitmServer(
 
     private inner class TlsHandshakeObserver(
         private val uid: Int,
-        private val origHost: String?,
+        private val hostProvider: () -> String?,
         private val origPort: Int,
     ) : ChannelInboundHandlerAdapter() {
         override fun userEventTriggered(ctx: ChannelHandlerContext, evt: Any) {
             if (evt is SslHandshakeCompletionEvent && !evt.isSuccess) {
-                val host = origHost?.let { dnsRelay.resolveHostForIp(it) ?: it } ?: "unknown"
+                val rawHost = hostProvider()
+                val host = rawHost?.let { dnsRelay.resolveHostForIp(it) ?: it } ?: "unknown"
                 val causeMsg = evt.cause()?.message ?: "TLS handshake failed"
+                val blockedByRule = causeMsg.contains("blocked by BigEye", ignoreCase = true)
                 onFlowCaptured(
                     DaemonEvent.FlowCaptured(
                         uid = uid,
                         protocol = "HTTPS",
-                        method = "TLS",
+                        method = if (blockedByRule) "BLOCKED" else "TLS",
                         scheme = "https",
                         host = host,
                         port = origPort,
                         path = "/",
-                        statusCode = 0,
+                        statusCode = if (blockedByRule) 403 else 0,
                         requestHeadersJson = "{}",
                         requestBody = "",
                         responseHeadersJson = "{}",
-                        responseBody = "TLS Handshake Error (Possible SSL Pinning): $causeMsg",
+                        responseBody = if (blockedByRule) "Blocked by per-app domain firewall" else "TLS Handshake Error (Possible SSL Pinning): $causeMsg",
                         contentType = "text/plain",
                         bytesSent = 0L,
                         bytesReceived = 0L,
                         durationMs = 0L,
-                        tlsStatus = "PINNING_ERROR",
-                        isPinnedError = true,
-                        isRewritten = false,
+                        tlsStatus = if (blockedByRule) "BLOCKED" else "PINNING_ERROR",
+                        isPinnedError = !blockedByRule,
+                        isRewritten = blockedByRule,
                         isWebSocket = false,
                         timestamp = System.currentTimeMillis(),
                     )
@@ -193,30 +231,30 @@ class NettyMitmServer(
 
     private inner class AlpnDispatchHandler(
         private val uid: Int,
-        private val origHost: String?,
+        private val hostProvider: () -> String?,
         private val origPort: Int,
     ) : ApplicationProtocolNegotiationHandler(ApplicationProtocolNames.HTTP_1_1) {
         override fun configurePipeline(ctx: ChannelHandlerContext, protocol: String) {
-            val resolvedHost = origHost?.let { dnsRelay.resolveHostForIp(it) ?: it } ?: ""
+            val resolvedHostProvider = {
+                val h = hostProvider()
+                h?.let { dnsRelay.resolveHostForIp(it) ?: it } ?: ""
+            }
             if (protocol == ApplicationProtocolNames.HTTP_2) {
-                ctx.pipeline().addLast(
-                    "h2Codec",
-                    Http2FrameCodecBuilder.forServer().build(),
-                )
+                ctx.pipeline().addLast("h2Codec", Http2FrameCodecBuilder.forServer().build())
                 ctx.pipeline().addLast(
                     "h2Mux",
                     Http2MultiplexHandler(object : ChannelInitializer<Channel>() {
                         override fun initChannel(ch: Channel) {
                             ch.pipeline().addLast(Http2StreamFrameToHttpObjectCodec(true))
                             ch.pipeline().addLast(HttpObjectAggregator(8 * 1024 * 1024))
-                            ch.pipeline().addLast(MitmHttpHandler(uid, "https", resolvedHost, origPort, "HTTP/2"))
+                            ch.pipeline().addLast(MitmHttpHandler(uid, "https", resolvedHostProvider, origPort, "HTTP/2"))
                         }
                     }),
                 )
             } else {
                 ctx.pipeline().addLast("httpCodec", HttpServerCodec())
                 ctx.pipeline().addLast("aggregator", HttpObjectAggregator(8 * 1024 * 1024))
-                ctx.pipeline().addLast("mitm", MitmHttpHandler(uid, "https", resolvedHost, origPort, "HTTPS"))
+                ctx.pipeline().addLast("mitm", MitmHttpHandler(uid, "https", resolvedHostProvider, origPort, "HTTPS"))
             }
         }
     }
@@ -224,7 +262,7 @@ class NettyMitmServer(
     private inner class MitmHttpHandler(
         private val uid: Int,
         private val scheme: String,
-        private val fallbackHost: String,
+        private val fallbackHostProvider: () -> String,
         private val origPort: Int,
         private val protocolLabel: String,
     ) : SimpleChannelInboundHandler<FullHttpRequest>() {
@@ -236,6 +274,7 @@ class NettyMitmServer(
                 reqHeaders[entry.key] = entry.value
             }
 
+            val fallbackHost = fallbackHostProvider()
             val hostHeader = reqHeaders["Host"] ?: reqHeaders[":authority"] ?: fallbackHost
             val hostOnly = hostHeader.substringBefore(':').ifBlank { fallbackHost }.ifBlank { "unknown" }
             val port = hostHeader.substringAfter(':', "").toIntOrNull()
@@ -243,6 +282,22 @@ class NettyMitmServer(
             val reqBodyBytes = ByteArray(req.content().readableBytes())
             req.content().getBytes(req.content().readerIndex(), reqBodyBytes)
             val reqBodyStr = safeDecodeText(reqBodyBytes, reqHeaders["Content-Type"])
+
+            if (isDomainBlocked(uid, hostOnly)) {
+                sendSimpleResponse(ctx, HttpResponseStatus.FORBIDDEN, "Blocked by BigEye Domain Firewall")
+                onConnectionObserved(
+                    DaemonEvent.ConnectionObserved(
+                        uid = uid,
+                        domain = hostOnly,
+                        remoteIp = "",
+                        remotePort = port,
+                        protocol = protocolLabel,
+                        blocked = true,
+                        timestamp = startTime,
+                    )
+                )
+                return
+            }
 
             val isWsUpgrade = reqHeaders["Upgrade"]?.equals("websocket", ignoreCase = true) == true
             if (isWsUpgrade) {
@@ -261,7 +316,6 @@ class NettyMitmServer(
                 body = reqBodyStr,
             )
 
-            // Execute blocking upstream relay + breakpoint pause off the Netty event loop
             val reqMethod = req.method().name()
             Thread({
                 val allowReq = ruleEngine.applyRequestRules(uid, mutableReq)
@@ -282,12 +336,24 @@ class NettyMitmServer(
                 }
 
                 val upstreamResult = executeUpstream(mutableReq, reqBodyBytes)
-                if (upstreamResult == null) {
-                    sendSimpleResponse(ctx, HttpResponseStatus.BAD_GATEWAY, "BigEye Upstream Error")
+                if (upstreamResult.isFailure) {
+                    val errMsg = upstreamResult.exceptionOrNull()?.message ?: "Upstream connection error"
+                    sendSimpleResponse(ctx, HttpResponseStatus.BAD_GATEWAY, "BigEye Upstream Error: $errMsg")
+                    emitFlow(
+                        startTime = startTime,
+                        reqMsg = mutableReq,
+                        resCode = 502,
+                        resHeaders = mapOf("X-BigEye-Error" to errMsg),
+                        resBody = errMsg,
+                        bytesSent = reqBodyBytes.size.toLong(),
+                        bytesRecv = errMsg.length.toLong(),
+                        isRewritten = mutableReq.isRewritten,
+                        isWs = false,
+                    )
                     return@Thread
                 }
 
-                val (resCode, resHeadersMap, resBytes) = upstreamResult
+                val (resCode, resHeadersMap, resBytes) = upstreamResult.getOrThrow()
                 val resContentType = resHeadersMap.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value ?: ""
                 val mutableRes = MutableHttpMessage(
                     method = reqMethod,
@@ -347,54 +413,41 @@ class NettyMitmServer(
             port: Int,
             reqHeaders: Map<String, String>,
         ) {
-            onFlowCaptured(
-                DaemonEvent.FlowCaptured(
-                    uid = uid,
-                    protocol = if (scheme == "https") "WSS" else "WS",
-                    method = "GET",
-                    scheme = if (scheme == "https") "wss" else "ws",
-                    host = host,
-                    port = port,
-                    path = req.uri(),
-                    statusCode = 101,
-                    requestHeadersJson = ruleEngine.encodeHeaders(reqHeaders),
-                    requestBody = "WebSocket handshake initiated",
-                    responseHeadersJson = "{}",
-                    responseBody = "",
-                    contentType = "websocket",
-                    bytesSent = 0L,
-                    bytesReceived = 0L,
-                    durationMs = 0L,
-                    tlsStatus = if (scheme == "https") "DECRYPTED" else "PLAIN",
-                    isPinnedError = false,
-                    isRewritten = false,
-                    isWebSocket = true,
-                    timestamp = System.currentTimeMillis(),
-                )
-            )
-            // Complete WebSocket handshake with client and capture incoming text frames
-            val p = ctx.pipeline()
-            p.replace(this, "wsProto", WebSocketServerProtocolHandler(req.uri(), null, true))
-            p.addLast("wsLogger", object : SimpleChannelInboundHandler<WebSocketFrame>() {
-                override fun channelRead0(wCtx: ChannelHandlerContext, frame: WebSocketFrame) {
-                    if (frame is TextWebSocketFrame) {
-                        val txt = frame.text()
+            val wsScheme = if (scheme == "https") "wss" else "ws"
+            val urlPort = if ((wsScheme == "wss" && port == 443) || (wsScheme == "ws" && port == 80)) "" else ":$port"
+            val wsUrl = "$wsScheme://$host$urlPort${req.uri()}"
+
+            val reqBuilder = Request.Builder().url(wsUrl)
+            for ((k, v) in reqHeaders) {
+                val lower = k.lowercase()
+                if (lower in setOf("upgrade", "connection", "sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions", "host", "content-length") || k.startsWith(":")) {
+                    continue
+                }
+                reqBuilder.addHeader(k, v)
+            }
+
+            val upstreamWsRef = java.util.concurrent.atomic.AtomicReference<WebSocket?>(null)
+            upstreamWsRef.set(
+                upstreamClient.newWebSocket(
+                    reqBuilder.build(),
+                    object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
                         onFlowCaptured(
                             DaemonEvent.FlowCaptured(
                                 uid = uid,
-                                protocol = if (scheme == "https") "WSS" else "WS",
-                                method = "FRAME",
-                                scheme = if (scheme == "https") "wss" else "ws",
+                                protocol = wsScheme.uppercase(),
+                                method = "GET",
+                                scheme = wsScheme,
                                 host = host,
                                 port = port,
                                 path = req.uri(),
-                                statusCode = 101,
-                                requestHeadersJson = "{}",
-                                requestBody = txt,
+                                statusCode = response.code,
+                                requestHeadersJson = ruleEngine.encodeHeaders(reqHeaders),
+                                requestBody = "WebSocket connected ($wsUrl)",
                                 responseHeadersJson = "{}",
                                 responseBody = "",
-                                contentType = "text/plain",
-                                bytesSent = txt.length.toLong(),
+                                contentType = "websocket",
+                                bytesSent = 0L,
                                 bytesReceived = 0L,
                                 durationMs = 0L,
                                 tlsStatus = if (scheme == "https") "DECRYPTED" else "PLAIN",
@@ -405,6 +458,100 @@ class NettyMitmServer(
                             )
                         )
                     }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        ctx.channel().writeAndFlush(TextWebSocketFrame(text))
+                        onFlowCaptured(
+                            DaemonEvent.FlowCaptured(
+                                uid = uid,
+                                protocol = wsScheme.uppercase(),
+                                method = "RECV",
+                                scheme = wsScheme,
+                                host = host,
+                                port = port,
+                                path = req.uri(),
+                                statusCode = 101,
+                                requestHeadersJson = "{}",
+                                requestBody = "",
+                                responseHeadersJson = "{}",
+                                responseBody = text,
+                                contentType = "text/plain",
+                                bytesSent = 0L,
+                                bytesReceived = text.length.toLong(),
+                                durationMs = 0L,
+                                tlsStatus = if (scheme == "https") "DECRYPTED" else "PLAIN",
+                                isPinnedError = false,
+                                isRewritten = false,
+                                isWebSocket = true,
+                                timestamp = System.currentTimeMillis(),
+                            )
+                        )
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                        ctx.channel().writeAndFlush(BinaryWebSocketFrame(Unpooled.wrappedBuffer(bytes.toByteArray())))
+                    }
+
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        ctx.channel().writeAndFlush(CloseWebSocketFrame(code, reason))
+                            .addListener(ChannelFutureListener.CLOSE)
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        ctx.close()
+                    }
+                },
+                )
+            )
+
+            val p = ctx.pipeline()
+            p.replace(this, "wsProto", WebSocketServerProtocolHandler(req.uri(), null, true))
+            p.addLast("wsRelay", object : SimpleChannelInboundHandler<WebSocketFrame>() {
+                override fun channelRead0(wCtx: ChannelHandlerContext, frame: WebSocketFrame) {
+                    when (frame) {
+                        is TextWebSocketFrame -> {
+                            val txt = frame.text()
+                            upstreamWsRef.get()?.send(txt)
+                            onFlowCaptured(
+                                DaemonEvent.FlowCaptured(
+                                    uid = uid,
+                                    protocol = wsScheme.uppercase(),
+                                    method = "SEND",
+                                    scheme = wsScheme,
+                                    host = host,
+                                    port = port,
+                                    path = req.uri(),
+                                    statusCode = 101,
+                                    requestHeadersJson = "{}",
+                                    requestBody = txt,
+                                    responseHeadersJson = "{}",
+                                    responseBody = "",
+                                    contentType = "text/plain",
+                                    bytesSent = txt.length.toLong(),
+                                    bytesReceived = 0L,
+                                    durationMs = 0L,
+                                    tlsStatus = if (scheme == "https") "DECRYPTED" else "PLAIN",
+                                    isPinnedError = false,
+                                    isRewritten = false,
+                                    isWebSocket = true,
+                                    timestamp = System.currentTimeMillis(),
+                                )
+                            )
+                        }
+                        is BinaryWebSocketFrame -> {
+                            val buf = ByteArray(frame.content().readableBytes())
+                            frame.content().getBytes(frame.content().readerIndex(), buf)
+                            upstreamWsRef.get()?.send(buf.toByteString())
+                        }
+                        is CloseWebSocketFrame -> {
+                            upstreamWsRef.get()?.close(frame.statusCode(), frame.reasonText())
+                        }
+                    }
+                }
+
+                override fun channelInactive(wCtx: ChannelHandlerContext) {
+                    upstreamWsRef.get()?.close(1000, "Client closed")
+                    super.channelInactive(wCtx)
                 }
             })
             ctx.fireChannelRead(req.retain())
@@ -413,7 +560,7 @@ class NettyMitmServer(
         private fun executeUpstream(
             msg: MutableHttpMessage,
             originalReqBytes: ByteArray,
-        ): Triple<Int, LinkedHashMap<String, String>, ByteArray>? {
+        ): Result<Triple<Int, LinkedHashMap<String, String>, ByteArray>> {
             return runCatching {
                 val urlPort = if ((msg.scheme == "https" && msg.port == 443) || (msg.scheme == "http" && msg.port == 80)) {
                     ""
@@ -453,7 +600,7 @@ class NettyMitmServer(
                     val bytes = resp.body?.bytes() ?: ByteArray(0)
                     Triple(resp.code, resHeaders, bytes)
                 }
-            }.getOrNull()
+            }
         }
 
         private fun sendSimpleResponse(ctx: ChannelHandlerContext, status: HttpResponseStatus, body: String) {

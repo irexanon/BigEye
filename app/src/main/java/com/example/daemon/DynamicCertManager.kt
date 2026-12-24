@@ -57,7 +57,7 @@ class DynamicCertManager(
             val notBefore = Date(now - 24L * 60L * 60L * 1000L)
             val notAfter = Date(now + 365L * 24L * 60L * 60L * 1000L)
             val serial = BigInteger(128, SecureRandom()).abs()
-            val issuer = X500Name(caCert.subjectX500Principal.name)
+            val issuer = X500Name.getInstance(caCert.subjectX500Principal.encoded)
             val subject = X500Name("CN=$cleanHost, O=BigEye Proxy")
 
             val builder = JcaX509v3CertificateBuilder(
@@ -220,6 +220,26 @@ class DynamicCertManager(
             if (host.contains(":")) return true
             val parts = host.split('.')
             return parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
+        }
+
+        fun isChainSignedByCa(
+            chain: List<X509Certificate>,
+            caCert: X509Certificate?,
+        ): Boolean {
+            if (caCert == null || chain.isEmpty()) return false
+            for (cert in chain) {
+                if (cert.encoded.contentEquals(caCert.encoded)) return true
+                val matchesIssuer = cert.issuerX500Principal == caCert.subjectX500Principal
+                if (matchesIssuer) {
+                    val sigOk = runCatching {
+                        cert.checkValidity()
+                        cert.verify(caCert.publicKey)
+                        true
+                    }.getOrDefault(false)
+                    if (sigOk) return true
+                }
+            }
+            return false
         }
     }
 }

@@ -24,10 +24,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,24 +42,42 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,14 +93,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.R
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -233,16 +259,50 @@ fun SectionHeader(
 }
 
 @Composable
-fun animatedSegmentShape(index: Int, count: Int): Shape {
+fun BigEyeSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    TextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Outlined.Clear, contentDescription = stringResource(R.string.cd_clear))
+                }
+            }
+        },
+        singleLine = true,
+        shape = CircleShape,
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+    )
+}
+
+@Composable
+fun animatedSegmentShape(index: Int, count: Int, isExpanded: Boolean = false): Shape {
     val outer = 18.dp
     val inner = 4.dp
     val topRadius by animateDpAsState(
-        targetValue = if (index == 0) outer else inner,
+        targetValue = if (index == 0 || isExpanded) outer else inner,
         animationSpec = BigEyeMotion.fastSpatialSpec(),
         label = "topCorner",
     )
     val bottomRadius by animateDpAsState(
-        targetValue = if (index == count - 1) outer else inner,
+        targetValue = if (index == count - 1 || isExpanded) outer else inner,
         animationSpec = BigEyeMotion.fastSpatialSpec(),
         label = "bottomCorner",
     )
@@ -260,16 +320,27 @@ fun SegmentedListItem(
     count: Int,
     headline: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    isExpanded: Boolean = false,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     leadingContent: (@Composable () -> Unit)? = null,
     supportingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
-    val shape = animatedSegmentShape(index, count)
+    val shape = animatedSegmentShape(index, count, isExpanded)
     val itemMod = modifier
         .fillMaxWidth()
         .clip(shape)
-        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+        .let {
+            if (onClick != null || onLongClick != null) {
+                it.combinedClickable(
+                    onClick = { onClick?.invoke() },
+                    onLongClick = onLongClick,
+                )
+            } else {
+                it
+            }
+        }
     Surface(
         modifier = itemMod,
         shape = shape,
@@ -282,6 +353,53 @@ fun SegmentedListItem(
             trailingContent = trailingContent,
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )
+    }
+}
+
+/**
+ * Anchors a DropdownMenu near the user's finger position (Blocker-style TouchPointHolder).
+ */
+@Composable
+fun TouchPointMenuBox(
+    menuContent: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    var tapOffset by remember { mutableStateOf(Offset.Zero) }
+    var boxHeightPx by remember { mutableStateOf(0) }
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { boxHeightPx = it.height }
+            .pointerInput(onClick) {
+                detectTapGestures(
+                    onTap = { onClick() },
+                    onLongPress = { offset ->
+                        tapOffset = offset
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuOpen = true
+                    },
+                )
+            },
+    ) {
+        content()
+        val dpOffset = with(density) {
+            DpOffset(
+                x = tapOffset.x.toDp(),
+                y = (tapOffset.y - boxHeightPx).toDp(),
+            )
+        }
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            offset = dpOffset,
+        ) {
+            menuContent { menuOpen = false }
+        }
     }
 }
 
@@ -342,40 +460,148 @@ fun SegmentedSwitchRow(
     }
 }
 
+/**
+ * BigBrother-style single compact top search bar with status bar inset, live search field,
+ * optional contextual actions, and Settings icon with status badge.
+ */
+@Composable
+fun BigEyeTopSearchHeader(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    testTag: String,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    settingsBadge: Boolean = false,
+    extraActions: @Composable RowScope.() -> Unit = {},
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 720.dp)
+                .heightIn(min = 52.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 4.dp),
+            ) {
+                TextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(Icons.Outlined.Clear, contentDescription = stringResource(R.string.cd_clear))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = CircleShape,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag(testTag),
+                )
+                extraActions()
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("settings_button"),
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (settingsBadge) Badge()
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = stringResource(R.string.cd_settings),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BigEyeFlexibleTopBar(
     title: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    compact: Boolean = false,
     navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
     scrollBehavior: TopAppBarScrollBehavior? = null,
 ) {
-    LargeTopAppBar(
-        modifier = modifier,
-        title = {
-            Column {
-                title()
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        },
-        navigationIcon = navigationIcon,
-        actions = actions,
-        colors = TopAppBarDefaults.largeTopAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        scrollBehavior = scrollBehavior,
+    val barColors = TopAppBarDefaults.topAppBarColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
     )
+    if (compact) {
+        TopAppBar(
+            modifier = modifier,
+            title = {
+                Column {
+                    title()
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+            navigationIcon = navigationIcon,
+            actions = actions,
+            colors = barColors,
+            scrollBehavior = scrollBehavior,
+        )
+    } else {
+        MediumTopAppBar(
+            modifier = modifier,
+            title = {
+                Column {
+                    title()
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+            navigationIcon = navigationIcon,
+            actions = actions,
+            colors = barColors,
+            scrollBehavior = scrollBehavior,
+        )
+    }
 }
 
 @Composable
@@ -422,6 +648,27 @@ fun Modifier.animatedRow(scope: LazyItemScope): Modifier = with(scope) {
         fadeInSpec = BigEyeMotion.effectsSpec(),
         placementSpec = BigEyeMotion.spatialSpec<IntOffset>(),
         fadeOutSpec = BigEyeMotion.fastEffectsSpec(),
+    )
+}
+
+@Composable
+fun PeriodChip(
+    label: String,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    InputChip(
+        selected = true,
+        onClick = onClear,
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        trailingIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Clear,
+                contentDescription = stringResource(R.string.cd_clear),
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        modifier = modifier,
     )
 }
 
@@ -521,7 +768,9 @@ data class ActivityBucketUi(
     val label: String,
     val sentBytes: Long,
     val receivedBytes: Long,
-    val flowCount: Int,
+    val blockedCount: Int = 0,
+    val startMs: Long = 0L,
+    val endMs: Long = 0L,
 )
 
 @Composable
@@ -530,11 +779,12 @@ fun ExpressiveActivityChart(
     selectedIndex: Int?,
     onSelectIndex: (Int?) -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = 88.dp,
+    height: Dp = 92.dp,
 ) {
     val colors = MaterialTheme.colorScheme
     val rxColor = colors.primary
     val txColor = colors.tertiary
+    val blockedColor = colors.error
     val bandColor = colors.secondaryContainer
     val axisColor = colors.outlineVariant
     val haptic = LocalHapticFeedback.current
@@ -548,6 +798,7 @@ fun ExpressiveActivityChart(
     val maxBytes = remember(buckets) {
         buckets.maxOfOrNull { it.sentBytes + it.receivedBytes }?.coerceAtLeast(1L) ?: 1L
     }
+    val hasAnyBlocked = remember(buckets) { buckets.any { it.blockedCount > 0 } }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Canvas(
@@ -570,6 +821,7 @@ fun ExpressiveActivityChart(
                 maxBytes = maxBytes,
                 rxColor = rxColor,
                 txColor = txColor,
+                blockedColor = blockedColor,
                 bandColor = bandColor,
                 axisColor = axisColor,
             )
@@ -595,8 +847,11 @@ fun ExpressiveActivityChart(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            ChartLegendDot(color = rxColor, label = "Downloaded")
-            ChartLegendDot(color = txColor, label = "Uploaded")
+            ChartLegendDot(color = rxColor, label = stringResource(R.string.label_downloaded))
+            ChartLegendDot(color = txColor, label = stringResource(R.string.label_uploaded))
+            if (hasAnyBlocked) {
+                ChartLegendDot(color = blockedColor, label = stringResource(R.string.label_blocked))
+            }
         }
     }
 }
@@ -608,6 +863,7 @@ private fun DrawScope.drawStackedBars(
     maxBytes: Long,
     rxColor: Color,
     txColor: Color,
+    blockedColor: Color,
     bandColor: Color,
     axisColor: Color,
 ) {
@@ -628,14 +884,16 @@ private fun DrawScope.drawStackedBars(
             )
         }
         val alpha = if (selectedIndex == null || chosen) 1f else fadedAlpha
-        val rxHeight = (bucket.receivedBytes.toFloat() / maxBytes.toFloat()) * (size.height - 4.dp.toPx())
-        val txHeight = (bucket.sentBytes.toFloat() / maxBytes.toFloat()) * (size.height - 4.dp.toPx())
+        val rxHeight = (bucket.receivedBytes.toFloat() / maxBytes.toFloat()) * (size.height - 8.dp.toPx())
+        val txHeight = (bucket.sentBytes.toFloat() / maxBytes.toFloat()) * (size.height - 8.dp.toPx())
 
+        var stackTop = size.height
         if (rxHeight > 0f) {
             val h = rxHeight.coerceAtLeast(3.dp.toPx())
+            stackTop -= h
             drawRoundRect(
                 color = rxColor,
-                topLeft = Offset(x, size.height - h),
+                topLeft = Offset(x, stackTop),
                 size = Size(barWidth, h),
                 cornerRadius = radius,
                 alpha = alpha,
@@ -643,16 +901,29 @@ private fun DrawScope.drawStackedBars(
         }
         if (txHeight > 0f) {
             val h = txHeight.coerceAtLeast(3.dp.toPx())
-            val rxOffset = if (rxHeight > 0f) rxHeight.coerceAtLeast(3.dp.toPx()) + 1.5.dp.toPx() else 0f
+            if (stackTop < size.height) stackTop -= 1.5.dp.toPx()
+            stackTop = (stackTop - h).coerceAtLeast(0f)
             drawRoundRect(
                 color = txColor,
-                topLeft = Offset(x, (size.height - rxOffset - h).coerceAtLeast(0f)),
+                topLeft = Offset(x, stackTop),
                 size = Size(barWidth, h),
                 cornerRadius = radius,
                 alpha = alpha,
             )
         }
-        if (rxHeight <= 0f && txHeight <= 0f) {
+        if (bucket.blockedCount > 0) {
+            val h = 4.dp.toPx()
+            if (stackTop < size.height) stackTop -= 1.5.dp.toPx()
+            stackTop = (stackTop - h).coerceAtLeast(0f)
+            drawRoundRect(
+                color = blockedColor,
+                topLeft = Offset(x, stackTop),
+                size = Size(barWidth, h),
+                cornerRadius = radius,
+                alpha = alpha,
+            )
+        }
+        if (rxHeight <= 0f && txHeight <= 0f && bucket.blockedCount <= 0) {
             drawRoundRect(
                 color = axisColor.copy(alpha = 0.35f),
                 topLeft = Offset(x, size.height - 2.dp.toPx()),

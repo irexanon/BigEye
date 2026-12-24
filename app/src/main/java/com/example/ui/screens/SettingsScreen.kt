@@ -16,9 +16,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -65,6 +68,7 @@ fun SettingsScreen(
 ) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val caStatus by viewModel.caStatus.collectAsStateWithLifecycle()
+    val xposedStatus by viewModel.xposedStatus.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -76,6 +80,7 @@ fun SettingsScreen(
         topBar = {
             BigEyeFlexibleTopBar(
                 title = { Text(stringResource(R.string.settings_title)) },
+                compact = true,
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
                         Icon(
@@ -113,20 +118,45 @@ fun SettingsScreen(
                 ) {
                     SegmentedListItem(
                         index = 0,
-                        count = 3,
+                        count = 6,
                         onClick = onOpenSetup,
                         headline = { Text(stringResource(R.string.setup_title)) },
                         leadingContent = { Icon(Icons.Outlined.Security, contentDescription = null) },
                         supportingContent = {
+                            val safeReady = xposedStatus.isServiceBound &&
+                                xposedStatus.caSyncedToLsposed &&
+                                xposedStatus.scopedPackages.isNotEmpty()
                             Text(
-                                if (caStatus.installedInApex || caStatus.installedInSystem) {
-                                    "Conscrypt APEX CA mounted (${caStatus.hashFilename})"
-                                } else {
-                                    "Configure Root, Conscrypt APEX CA & LSPosed"
+                                when {
+                                    safeReady -> "Safe LSPosed CA active (${xposedStatus.scopedPackages.size} scoped apps)"
+                                    caStatus.isReadyForMitm -> "Conscrypt APEX CA verified (${caStatus.hashFilename})"
+                                    else -> "Configure Root, Safe LSPosed CA & Conscrypt fallback"
                                 }
                             )
                         },
                         modifier = Modifier.testTag("settings_open_setup_row"),
+                    )
+
+                    SegmentedSwitchRow(
+                        title = stringResource(R.string.setting_passive_dns),
+                        summary = stringResource(R.string.setting_passive_dns_summary),
+                        checked = prefs.passiveDnsMonitor,
+                        onCheckedChange = viewModel::setPassiveDnsMonitor,
+                        leadingContent = { Icon(Icons.Outlined.Dns, contentDescription = null) },
+                        index = 1,
+                        count = 6,
+                        modifier = Modifier.testTag("passive_dns_switch"),
+                    )
+
+                    SegmentedSwitchRow(
+                        title = stringResource(R.string.setting_boot_firewall),
+                        summary = stringResource(R.string.setting_boot_firewall_summary),
+                        checked = prefs.bootDaemonEnabled,
+                        onCheckedChange = viewModel::setBootDaemonEnabled,
+                        leadingContent = { Icon(Icons.Outlined.Shield, contentDescription = null) },
+                        index = 2,
+                        count = 6,
+                        modifier = Modifier.testTag("boot_firewall_switch"),
                     )
 
                     SegmentedSwitchRow(
@@ -135,19 +165,29 @@ fun SettingsScreen(
                         checked = prefs.autoInstallCa,
                         onCheckedChange = viewModel::setAutoInstallCa,
                         leadingContent = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null) },
-                        index = 1,
-                        count = 3,
+                        index = 3,
+                        count = 6,
                         modifier = Modifier.testTag("auto_ca_switch"),
                     )
 
                     SegmentedListItem(
-                        index = 2,
-                        count = 3,
+                        index = 4,
+                        count = 6,
                         onClick = { showPortsDialog = true },
                         headline = { Text(stringResource(R.string.section_network_ports)) },
                         leadingContent = { Icon(Icons.Outlined.Lan, contentDescription = null) },
                         supportingContent = { Text("Proxy :${prefs.proxyPort} • DNS :${prefs.dnsPort}") },
                         modifier = Modifier.testTag("settings_ports_row"),
+                    )
+
+                    SegmentedListItem(
+                        index = 5,
+                        count = 6,
+                        onClick = { viewModel.reopenOnboarding() },
+                        headline = { Text(stringResource(R.string.setting_reopen_onboarding)) },
+                        leadingContent = { Icon(Icons.Outlined.Radar, contentDescription = null) },
+                        supportingContent = { Text(stringResource(R.string.setting_reopen_onboarding_summary)) },
+                        modifier = Modifier.testTag("settings_onboarding_row"),
                     )
                 }
             }

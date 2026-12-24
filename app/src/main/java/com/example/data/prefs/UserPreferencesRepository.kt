@@ -28,6 +28,9 @@ data class UserPreferences(
     val autoInstallCa: Boolean = true,
     val globalCaptureAll: Boolean = false,
     val bootCaScriptEnabled: Boolean = false,
+    val onboardingCompleted: Boolean = false,
+    val passiveDnsMonitor: Boolean = true,
+    val bootDaemonEnabled: Boolean = false,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -41,6 +44,9 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_INSTALL_CA = booleanPreferencesKey("auto_install_ca")
         val GLOBAL_CAPTURE_ALL = booleanPreferencesKey("global_capture_all")
         val BOOT_CA_SCRIPT = booleanPreferencesKey("boot_ca_script")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val PASSIVE_DNS_MONITOR = booleanPreferencesKey("passive_dns_monitor")
+        val BOOT_DAEMON_ENABLED = booleanPreferencesKey("boot_daemon_enabled")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.bigEyeDataStore.data.map { prefs ->
@@ -55,6 +61,9 @@ class UserPreferencesRepository(private val context: Context) {
             autoInstallCa = prefs[Keys.AUTO_INSTALL_CA] ?: true,
             globalCaptureAll = prefs[Keys.GLOBAL_CAPTURE_ALL] ?: false,
             bootCaScriptEnabled = prefs[Keys.BOOT_CA_SCRIPT] ?: false,
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            passiveDnsMonitor = prefs[Keys.PASSIVE_DNS_MONITOR] ?: true,
+            bootDaemonEnabled = prefs[Keys.BOOT_DAEMON_ENABLED] ?: false,
         )
     }
 
@@ -88,5 +97,17 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setBootCaScriptEnabled(enabled: Boolean) {
         context.bigEyeDataStore.edit { it[Keys.BOOT_CA_SCRIPT] = enabled }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.bigEyeDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun setPassiveDnsMonitor(enabled: Boolean) {
+        context.bigEyeDataStore.edit { it[Keys.PASSIVE_DNS_MONITOR] = enabled }
+    }
+
+    suspend fun setBootDaemonEnabled(enabled: Boolean) {
+        context.bigEyeDataStore.edit { it[Keys.BOOT_DAEMON_ENABLED] = enabled }
     }
 }

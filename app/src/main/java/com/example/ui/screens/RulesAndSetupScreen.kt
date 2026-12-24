@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Security
@@ -74,14 +76,18 @@ private val RULE_ACTIONS = listOf(
 fun RulesAndSetupScreen(
     viewModel: BigEyeViewModel,
     onOpenSetup: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val rules by viewModel.rules.collectAsStateWithLifecycle()
+    val domainRules by viewModel.domainRules.collectAsStateWithLifecycle()
+    val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
     val caStatus by viewModel.caStatus.collectAsStateWithLifecycle()
     val xposedStatus by viewModel.xposedStatus.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val appNamesByUid = remember(installedApps) { installedApps.associate { it.uid to it.appName } }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -89,7 +95,16 @@ fun RulesAndSetupScreen(
         topBar = {
             BigEyeFlexibleTopBar(
                 title = { Text(stringResource(R.string.rules_title)) },
-                subtitle = "${rules.count { it.enabled }} active • ${rules.size} total",
+                subtitle = "${rules.count { it.enabled }} active • ${domainRules.size} domain blocks",
+                compact = true,
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("rules_back_button")) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                        )
+                    }
+                },
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -138,7 +153,7 @@ fun RulesAndSetupScreen(
                         },
                         supportingContent = {
                             val rootLabel = if (rootStatus == RootStatus.GRANTED) "Root Active" else "Root Needed"
-                            val caLabel = if (caStatus.installedInApex || caStatus.installedInSystem) "CA Mounted" else "CA Missing"
+                            val caLabel = if (caStatus.isReadyForMitm) "CA Verified" else "CA Optional"
                             Text("$rootLabel • $caLabel")
                         },
                         modifier = Modifier.testTag("rules_open_setup_row"),
@@ -168,11 +183,59 @@ fun RulesAndSetupScreen(
                 }
             }
 
+            if (domainRules.isNotEmpty()) {
+                item(key = "domain_rules_header") {
+                    SectionHeader(
+                        title = "Per-App Domain Blocks",
+                        trailing = "${domainRules.size}",
+                        modifier = Modifier.widthIn(max = 720.dp),
+                    )
+                }
+
+                itemsIndexed(domainRules, key = { _, dr -> "dr_${dr.id}" }) { idx, dr ->
+                    SegmentedListItem(
+                        index = idx,
+                        count = domainRules.size,
+                        headline = { Text(dr.domain, style = MonoCodeStyle) },
+                        leadingContent = {
+                            ShapedIcon(
+                                icon = Icons.Outlined.Block,
+                                shapeKind = ExpressiveShapeKind.CLOVER_4,
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        },
+                        supportingContent = {
+                            val appLabel = appNamesByUid[dr.uid] ?: "UID ${dr.uid}"
+                            val ips = dr.resolvedIpsCsv.ifBlank { "DNS NXDOMAIN" }
+                            Text("$appLabel • $ips")
+                        },
+                        trailingContent = {
+                            IconButton(
+                                onClick = { viewModel.deleteDomainRule(dr.id) },
+                                modifier = Modifier.testTag("delete_domain_rule_${dr.id}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = stringResource(R.string.action_unblock_domain),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .widthIn(max = 720.dp)
+                            .animatedRow(this),
+                    )
+                }
+            }
+
             item(key = "rules_header") {
                 SectionHeader(
                     title = stringResource(R.string.section_rewrite_rules),
                     trailing = "${rules.size}",
-                    modifier = Modifier.widthIn(max = 720.dp),
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .padding(top = 8.dp),
                 )
             }
 
@@ -188,7 +251,7 @@ fun RulesAndSetupScreen(
                     )
                 }
             } else {
-                itemsIndexed(rules, key = { _, r -> r.id }) { idx, rule ->
+                itemsIndexed(rules, key = { _, r -> "rule_${r.id}" }) { idx, rule ->
                     SegmentedListItem(
                         index = idx,
                         count = rules.size,

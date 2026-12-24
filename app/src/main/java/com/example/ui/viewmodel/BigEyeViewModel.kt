@@ -10,7 +10,10 @@ import com.example.data.InstalledAppInfo
 import com.example.data.local.AppDomainStatsEntity
 import com.example.data.local.AppInspectionPolicyEntity
 import com.example.data.local.AppMonitorStatsEntity
+import com.example.data.local.ConnectionEventEntity
+import com.example.data.local.DomainRuleEntity
 import com.example.data.local.RewriteRuleEntity
+import com.example.data.local.TrafficBucketEntity
 import com.example.data.local.TrafficFlowEntity
 import com.example.data.local.TrafficTotals
 import com.example.data.prefs.ThemeMode
@@ -35,6 +38,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.InetAddress
 
 enum class TimeRangeFilter(val durationMs: Long?) {
     ONE_HOUR(3_600_000L),
@@ -45,6 +49,7 @@ enum class TimeRangeFilter(val durationMs: Long?) {
 
 enum class AppFilterMode {
     ALL,
+    ACTIVE,
     INSPECTED,
     BLOCKED,
     SYSTEM,
@@ -55,6 +60,24 @@ enum class AppSortMode {
     SENT_BYTES,
     RECENT,
     NAME,
+}
+
+enum class ActivitySubTab {
+    CONNECTIONS,
+    HTTPS_FLOWS,
+}
+
+enum class InspectorSubTab {
+    FLOWS,
+    RULES,
+    CA_SETUP,
+}
+
+enum class ConnectionFilterChip {
+    ALL,
+    BLOCKED,
+    ALLOWED,
+    DNS,
 }
 
 enum class FlowFilterChip {
@@ -97,8 +120,15 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
     val xposedStatus: StateFlow<XposedStatusSnapshot> = xposedMonitor.status
     val installedApps: StateFlow<List<InstalledAppInfo>> = appsRepo.apps
 
+    val isCaTrusted: StateFlow<Boolean> = combine(caStatus, xposedStatus) { ca, xp ->
+        ca.isReadyForMitm || (xp.isServiceBound && xp.caSyncedToLsposed && xp.scopedPackages.isNotEmpty())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
     private val _selectedRange = MutableStateFlow(TimeRangeFilter.TWENTY_FOUR_HOURS)
     val selectedRange: StateFlow<TimeRangeFilter> = _selectedRange.asStateFlow()
+
+    private val _overviewSearchQuery = MutableStateFlow("")
+    val overviewSearchQuery: StateFlow<String> = _overviewSearchQuery.asStateFlow()
 
     private val _appSearchQuery = MutableStateFlow("")
     val appSearchQuery: StateFlow<String> = _appSearchQuery.asStateFlow()
@@ -108,6 +138,15 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _appSortMode = MutableStateFlow(AppSortMode.TOTAL_BYTES)
     val appSortMode: StateFlow<AppSortMode> = _appSortMode.asStateFlow()
+
+    private val _activitySubTab = MutableStateFlow(ActivitySubTab.CONNECTIONS)
+    val activitySubTab: StateFlow<ActivitySubTab> = _activitySubTab.asStateFlow()
+
+    private val _inspectorSubTab = MutableStateFlow(InspectorSubTab.FLOWS)
+    val inspectorSubTab: StateFlow<InspectorSubTab> = _inspectorSubTab.asStateFlow()
+
+    private val _connectionFilterChip = MutableStateFlow(ConnectionFilterChip.ALL)
+    val connectionFilterChip: StateFlow<ConnectionFilterChip> = _connectionFilterChip.asStateFlow()
 
     private val _flowSearchQuery = MutableStateFlow("")
     val flowSearchQuery: StateFlow<String> = _flowSearchQuery.asStateFlow()
@@ -134,8 +173,15 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000L),
-        TrafficTotals(0L, 0L, 0, 0),
+        TrafficTotals(0L, 0L, 0, 0, 0),
     )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val timelineBuckets: StateFlow<List<TrafficBucketEntity>> = _selectedRange.flatMapLatest { range ->
+        val since = range.durationMs?.let { System.currentTimeMillis() - it }
+            ?: (System.currentTimeMillis() - 7L * 86_400_000L)
+        dao.observeBucketsSince(since)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val timelineFlows: StateFlow<List<TrafficFlowEntity>> = _selectedRange.flatMapLatest { range ->
@@ -149,6 +195,34 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
 
     val policies: StateFlow<List<AppInspectionPolicyEntity>> = dao.observeAllPolicies()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val domainRules: StateFlow<List<DomainRuleEntity>> = dao.observeAllDomainRules()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val recentConnections: StateFlow<List<ConnectionEventEntity>> = dao.observeRecentConnections(500)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val filteredConnections: StateFlow<List<ConnectionEventEntity>> = combine(
+        recentConnections,
+        _flowSearchQuery,
+        _connectionFilterChip,
+    ) { conns, query, chip ->
+        conns.filter { c ->
+            val matchesChip = when (chip) {
+                ConnectionFilterChip.ALL -> true
+                ConnectionFilterChip.BLOCKED -> c.blocked
+                ConnectionFilterChip.ALLOWED -> !c.blocked
+                ConnectionFilterChip.DNS -> c.protocol.equals("DNS", ignoreCase = true)
+            }
+            val q = query.trim()
+            val matchesQuery = q.isEmpty() ||
+                c.domain.contains(q, ignoreCase = true) ||
+                c.remoteIp.contains(q, ignoreCase = true) ||
+                c.appName.contains(q, ignoreCase = true) ||
+                c.packageName.contains(q, ignoreCase = true)
+            matchesChip && matchesQuery
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val recentFlows: StateFlow<List<TrafficFlowEntity>> = dao.observeRecentFlows(500)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -199,6 +273,10 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
         _selectedRange.value = range
     }
 
+    fun setOverviewSearchQuery(q: String) {
+        _overviewSearchQuery.value = q
+    }
+
     fun setAppSearchQuery(q: String) {
         _appSearchQuery.value = q
     }
@@ -209,6 +287,18 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setAppSortMode(mode: AppSortMode) {
         _appSortMode.value = mode
+    }
+
+    fun setActivitySubTab(tab: ActivitySubTab) {
+        _activitySubTab.value = tab
+    }
+
+    fun setInspectorSubTab(tab: InspectorSubTab) {
+        _inspectorSubTab.value = tab
+    }
+
+    fun setConnectionFilterChip(chip: ConnectionFilterChip) {
+        _connectionFilterChip.value = chip
     }
 
     fun setFlowSearchQuery(q: String) {
@@ -222,16 +312,35 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
     fun observeAppStats(uid: Int): Flow<AppMonitorStatsEntity?> = dao.observeAppStats(uid)
     fun observePolicyForUid(uid: Int): Flow<AppInspectionPolicyEntity?> = dao.observePolicyForUid(uid)
     fun observeDomainsForUid(uid: Int): Flow<List<AppDomainStatsEntity>> = dao.observeDomainsForUid(uid)
+    fun observeDomainRulesForUid(uid: Int): Flow<List<DomainRuleEntity>> = dao.observeDomainRulesForUid(uid)
+    fun observeConnectionsForUid(uid: Int): Flow<List<ConnectionEventEntity>> = dao.observeConnectionsForUid(uid, 300)
+    fun observeBucketsForUid(uid: Int, sinceMs: Long): Flow<List<TrafficBucketEntity>> =
+        dao.observeBucketsForUidSince(uid, sinceMs)
     fun observeFlowsForUid(uid: Int): Flow<List<TrafficFlowEntity>> = dao.observeFlowsForUid(uid, 200)
     fun observeFlowById(flowId: Long): Flow<TrafficFlowEntity?> = dao.observeFlowById(flowId)
+
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            prefsRepo.setOnboardingCompleted(true)
+        }
+    }
+
+    fun reopenOnboarding() {
+        viewModelScope.launch {
+            prefsRepo.setOnboardingCompleted(false)
+        }
+    }
 
     fun refreshDiagnostics() {
         viewModelScope.launch {
             appsRepo.refresh()
+            val (certPem, _) = caManager.ensureRootCa()
+            xposedMonitor.syncCaCertPem(certPem)
             xposedMonitor.refresh()
             val hasRoot = rootShell.checkRootAccess()
             if (hasRoot) {
                 caManager.refreshStatus()
+                rootShell.pollPassiveTelemetryOnce()
                 _iptablesDiagnostics.value = rootShell.fetchIptablesDiagnostics()
             } else {
                 _iptablesDiagnostics.value = "Root shell unavailable"
@@ -243,27 +352,82 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             if (daemonState.value.running) {
                 rootShell.stopEngine()
-                _statusBanner.value = "Root engine stopped and iptables restored"
+                _statusBanner.value = "Root monitor & firewall daemon stopped"
             } else {
                 val prefs = preferences.value
                 val (certPem, keyPem) = caManager.ensureRootCa()
-                if (prefs.autoInstallCa && !caStatus.value.installedInApex) {
-                    caManager.installToSystemTrustStore(prefs.bootCaScriptEnabled)
+                val syncedToLsposed = xposedMonitor.syncCaCertPem(certPem)
+                val safeLsposedReady = xposedStatus.value.isServiceBound && syncedToLsposed && xposedStatus.value.scopedPackages.isNotEmpty()
+                val needsHttpsCa = prefs.globalCaptureAll || dao.getAllPolicies().any { it.inspectHttps }
+                if (needsHttpsCa && prefs.autoInstallCa && !caStatus.value.isReadyForMitm && !safeLsposedReady) {
+                    val caRes = caManager.installToSystemTrustStore(prefs.bootCaScriptEnabled)
+                    if (caRes.isFailure) {
+                        _statusBanner.value = "System CA mount failed: ${caRes.exceptionOrNull()?.message ?: "unknown error"}. Passive monitor started without CA."
+                    }
                 }
                 val result = rootShell.startEngine(
                     proxyPort = prefs.proxyPort,
                     dnsPort = prefs.dnsPort,
                     globalCaptureAll = prefs.globalCaptureAll,
+                    interceptDnsForAll = prefs.passiveDnsMonitor,
                     caCertPem = certPem,
                     caKeyPem = keyPem,
                 )
                 result.onSuccess {
-                    _statusBanner.value = "BigEye root engine active on port ${prefs.proxyPort}"
+                    _statusBanner.value = if (needsHttpsCa) {
+                        "BigEye passive monitor + HTTPS inspector active"
+                    } else {
+                        "BigEye passive monitor & firewall active"
+                    }
                     _iptablesDiagnostics.value = rootShell.fetchIptablesDiagnostics()
                 }.onFailure { err ->
                     _statusBanner.value = err.message ?: "Failed to start root engine"
                 }
             }
+        }
+    }
+
+    fun toggleAppNetworkBlock(uid: Int, packageName: String) {
+        viewModelScope.launch {
+            val current = dao.getPolicyForUid(uid)
+            val nextBlocked = !(current?.blockNetwork ?: false)
+            dao.upsertPolicy(
+                (current ?: AppInspectionPolicyEntity(uid = uid, packageName = packageName))
+                    .copy(blockNetwork = nextBlocked, updatedAt = System.currentTimeMillis())
+            )
+            syncDaemonIfRunning()
+            _statusBanner.value = if (nextBlocked) {
+                "Blocked all network access for $packageName"
+            } else {
+                "Restored network access for $packageName"
+            }
+        }
+    }
+
+    fun toggleAppHttpsInspect(uid: Int, packageName: String) {
+        viewModelScope.launch {
+            val current = dao.getPolicyForUid(uid)
+            val nextInspect = !(current?.inspectHttps ?: false)
+            dao.upsertPolicy(
+                (current ?: AppInspectionPolicyEntity(uid = uid, packageName = packageName))
+                    .copy(inspectHttps = nextInspect, updatedAt = System.currentTimeMillis())
+            )
+            val xp = xposedStatus.value
+            val trustReady = caStatus.value.isReadyForMitm || (xp.isServiceBound && xp.caSyncedToLsposed && xp.scopedPackages.isNotEmpty())
+            if (nextInspect && !trustReady) {
+                _statusBanner.value = if (xp.isServiceBound) {
+                    "HTTPS inspection enabled for $packageName. Add $packageName to BigEye scope in LSPosed Manager for safe in-memory CA trust."
+                } else {
+                    "HTTPS inspection enabled for $packageName. Enable BigEye in LSPosed Manager (Safe Mode) or mount Conscrypt CA."
+                }
+            } else {
+                _statusBanner.value = if (nextInspect) {
+                    "HTTPS inspection enabled for $packageName"
+                } else {
+                    "HTTPS inspection disabled for $packageName"
+                }
+            }
+            syncDaemonIfRunning()
         }
     }
 
@@ -284,8 +448,62 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
                     dropQuic = dropQuic,
                     blockNetwork = blockNetwork,
                     bypassPinningHint = bypassPinningHint,
+                    updatedAt = System.currentTimeMillis(),
                 )
             )
+            xposedMonitor.setPackageUnpinEnabled(packageName, bypassPinningHint)
+            syncDaemonIfRunning()
+        }
+    }
+
+    fun toggleDomainBlock(uid: Int, domain: String, includeSubdomains: Boolean = true) {
+        viewModelScope.launch {
+            val cleanDomain = domain.trim().lowercase()
+            if (cleanDomain.isBlank()) return@launch
+            val existing = dao.getDomainRule(uid, cleanDomain)
+            if (existing != null && existing.blockTraffic) {
+                dao.deleteDomainRule(existing.id)
+                syncDaemonIfRunning()
+                _statusBanner.value = "Unblocked $cleanDomain"
+                return@launch
+            }
+
+            // Resolve literal IPs on IO so ip{,6}tables immediately drops existing connections too
+            val resolvedIps = withContext(Dispatchers.IO) {
+                runCatching {
+                    InetAddress.getAllByName(cleanDomain)
+                        .mapNotNull { it.hostAddress }
+                        .distinct()
+                }.getOrDefault(emptyList())
+            }
+            val sharedDomains = if (resolvedIps.isNotEmpty()) {
+                dao.findDomainsSharingIps(resolvedIps).filterNot { it.equals(cleanDomain, ignoreCase = true) }
+            } else {
+                emptyList()
+            }
+
+            dao.upsertDomainRule(
+                DomainRuleEntity(
+                    id = existing?.id ?: 0,
+                    uid = uid,
+                    domain = cleanDomain,
+                    includeSubdomains = includeSubdomains,
+                    blockTraffic = true,
+                    resolvedIpsCsv = resolvedIps.joinToString(","),
+                )
+            )
+            syncDaemonIfRunning()
+            _statusBanner.value = if (sharedDomains.isNotEmpty()) {
+                "Blocked $cleanDomain (note: CDN IP shared with ${sharedDomains.take(2).joinToString()})"
+            } else {
+                "Blocked $cleanDomain for this app"
+            }
+        }
+    }
+
+    fun deleteDomainRule(id: Long) {
+        viewModelScope.launch {
+            dao.deleteDomainRule(id)
             syncDaemonIfRunning()
         }
     }
@@ -294,7 +512,44 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             prefsRepo.setGlobalCaptureAll(enabled)
             val prefs = preferences.value.copy(globalCaptureAll = enabled)
-            rootShell.syncPolicyAndRules(prefs.proxyPort, prefs.dnsPort, enabled)
+            rootShell.syncPolicyAndRules(
+                proxyPort = prefs.proxyPort,
+                dnsPort = prefs.dnsPort,
+                globalCaptureAll = enabled,
+                interceptDnsForAll = prefs.passiveDnsMonitor,
+            )
+        }
+    }
+
+    fun setPassiveDnsMonitor(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setPassiveDnsMonitor(enabled)
+            val prefs = preferences.value.copy(passiveDnsMonitor = enabled)
+            rootShell.syncPolicyAndRules(
+                proxyPort = prefs.proxyPort,
+                dnsPort = prefs.dnsPort,
+                globalCaptureAll = prefs.globalCaptureAll,
+                interceptDnsForAll = enabled,
+            )
+        }
+    }
+
+    fun setBootDaemonEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val prefs = preferences.value
+            val ok = rootShell.setBootFirewallScript(
+                enabled = enabled,
+                proxyPort = prefs.proxyPort,
+                dnsPort = prefs.dnsPort,
+                globalCaptureAll = prefs.globalCaptureAll,
+                interceptDnsForAll = prefs.passiveDnsMonitor,
+            )
+            prefsRepo.setBootDaemonEnabled(enabled && ok)
+            _statusBanner.value = when {
+                !enabled -> "Removed boot firewall persistence script"
+                ok -> "Installed boot firewall script in /data/adb/service.d"
+                else -> "Could not write /data/adb/service.d (root required)"
+            }
         }
     }
 
@@ -338,14 +593,44 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun syncCaToLsposed() {
+        viewModelScope.launch {
+            val (certPem, _) = caManager.ensureRootCa()
+            val synced = xposedMonitor.syncCaCertPem(certPem)
+            xposedMonitor.refresh()
+            _statusBanner.value = if (synced) {
+                val scopedCount = xposedStatus.value.scopedPackages.size
+                if (scopedCount > 0) {
+                    "Root CA synced to LSPosed ($scopedCount scoped apps). Force-stop target apps if already open."
+                } else {
+                    "Root CA synced to LSPosed. Tick target apps in LSPosed Manager to trust safely in memory."
+                }
+            } else {
+                "LSPosed XposedService not bound yet. Enable BigEye module in LSPosed Manager first."
+            }
+        }
+    }
+
     fun regenerateRootCa() {
         viewModelScope.launch {
             val (cert, key) = caManager.regenerateRootCa()
+            val synced = xposedMonitor.syncCaCertPem(cert)
             val prefs = preferences.value
             if (daemonState.value.running) {
-                rootShell.syncPolicyAndRules(prefs.proxyPort, prefs.dnsPort, prefs.globalCaptureAll, cert, key)
+                rootShell.syncPolicyAndRules(
+                    proxyPort = prefs.proxyPort,
+                    dnsPort = prefs.dnsPort,
+                    globalCaptureAll = prefs.globalCaptureAll,
+                    interceptDnsForAll = prefs.passiveDnsMonitor,
+                    caCertPem = cert,
+                    caKeyPem = key,
+                )
             }
-            _statusBanner.value = "Regenerated Root CA. Re-install to Conscrypt APEX to trust."
+            _statusBanner.value = if (synced) {
+                "Regenerated Root CA & synced to LSPosed. Restart scoped apps to apply."
+            } else {
+                "Regenerated Root CA. Sync in LSPosed or re-mount APEX to trust."
+            }
         }
     }
 
@@ -472,9 +757,11 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
     fun clearCapturedData() {
         viewModelScope.launch {
             dao.clearFlows()
+            dao.clearBuckets()
+            dao.clearConnectionEvents()
             dao.clearAppStats()
             dao.clearDomainStats()
-            _statusBanner.value = "Cleared captured flows and statistics"
+            _statusBanner.value = "Cleared captured traffic, connections, and stats"
         }
     }
 
@@ -506,6 +793,7 @@ class BigEyeViewModel(application: Application) : AndroidViewModel(application) 
             proxyPort = prefs.proxyPort,
             dnsPort = prefs.dnsPort,
             globalCaptureAll = prefs.globalCaptureAll,
+            interceptDnsForAll = prefs.passiveDnsMonitor,
         )
     }
 }

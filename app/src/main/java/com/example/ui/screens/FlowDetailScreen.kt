@@ -94,6 +94,7 @@ fun FlowDetailScreen(
                     )
                 },
                 subtitle = flow?.let { "${it.appName} • ${it.protocol} • ${it.statusCode}" },
+                compact = true,
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("flow_detail_back")) {
                         Icon(
