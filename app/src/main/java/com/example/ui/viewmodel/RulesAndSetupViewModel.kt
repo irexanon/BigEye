@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BigEyeContainer
+import com.example.R
 import com.example.capture.ExportManager
 import com.example.data.InstalledAppInfo
 import com.example.data.local.DomainRuleEntity
@@ -114,7 +115,7 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
             dao.deleteDomainRule(id)
             container.syncDaemonIfRunning()
             if (existing != null) {
-                container.undoDomainEvent.value = UndoableDomainUnblock(existing, "Unblocked ${existing.domain}")
+                container.postUndoDomain(existing, R.string.banner_unblocked_domain, existing.domain)
             }
         }
     }
@@ -131,7 +132,7 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
                 rootShell.pollPassiveTelemetryOnce()
                 diagnostics.value = rootShell.fetchIptablesDiagnostics()
             } else {
-                diagnostics.value = "Root shell unavailable"
+                diagnostics.value = container.getString(R.string.banner_root_unavailable)
             }
         }
     }
@@ -141,8 +142,8 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
             val res = caManager.installToSystemTrustStore(bootScript)
             prefsRepo.setBootCaScriptEnabled(bootScript)
             container.statusBanner.value = res.fold(
-                onSuccess = { it.lastMessage.ifBlank { "System CA mounted into Conscrypt APEX" } },
-                onFailure = { it.message ?: "CA install failed" },
+                onSuccess = { it.lastMessage.ifBlank { container.getString(R.string.banner_ca_installed) } },
+                onFailure = { it.message ?: container.getString(R.string.banner_ca_install_failed) },
             )
         }
     }
@@ -151,7 +152,8 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
         viewModelScope.launch {
             val res = caManager.removeFromSystemTrustStore()
             prefsRepo.setBootCaScriptEnabled(false)
-            container.statusBanner.value = res.getOrNull()?.lastMessage ?: "System CA removed"
+            container.statusBanner.value = res.getOrNull()?.lastMessage
+                ?: container.getString(R.string.banner_ca_removed)
         }
     }
 
@@ -171,11 +173,10 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
                     pcapEnabled = prefs.pcapCaptureEnabled,
                 )
             }
-            container.statusBanner.value = if (synced) {
-                "Generated new Root CA and synced to LSPosed."
-            } else {
-                "Generated new Root CA. Sync in LSPosed or mount System CA."
-            }
+            container.postBanner(
+                if (synced) R.string.banner_ca_regenerated_synced
+                else R.string.banner_ca_regenerated_unsynced
+            )
         }
     }
 
@@ -183,7 +184,7 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
         viewModelScope.launch {
             caManager.deleteRootCa()
             prefsRepo.setBootCaScriptEnabled(false)
-            container.statusBanner.value = "Removed BigEye Root CA and deleted private key"
+            container.postBanner(R.string.banner_ca_deleted)
         }
     }
 
@@ -192,15 +193,15 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
             val (certPem, _) = caManager.ensureRootCa()
             val synced = xposedMonitor.syncCaCertPem(certPem)
             xposedMonitor.refresh()
-            container.statusBanner.value = if (synced) {
+            if (synced) {
                 val scopedCount = xposedMonitor.status.value.scopedPackages.size
                 if (scopedCount > 0) {
-                    "Root CA synced to LSPosed ($scopedCount scoped apps)."
+                    container.postBanner(R.string.banner_lsposed_synced_count, scopedCount)
                 } else {
-                    "Root CA synced to LSPosed. Tick target apps in LSPosed Manager to trust in memory."
+                    container.postBanner(R.string.banner_lsposed_synced_scope)
                 }
             } else {
-                "LSPosed XposedService not bound yet. Enable BigEye in LSPosed Manager first."
+                container.postBanner(R.string.banner_lsposed_inactive)
             }
         }
     }
@@ -226,7 +227,8 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
             dao.pruneOlderThan(cutoffMs)
             bodyFileStore.pruneOlderThan(cutoffMs)
             bodyFileStore.pruneUnreferenced(dao.getReferencedBodyFiles().toSet())
-            container.statusBanner.value = "Data retention set to $days day(s)"
+            val daysLabel = container.application.resources.getQuantityString(R.plurals.setting_retention_days, days, days)
+            container.postBanner(R.string.banner_retention_updated, daysLabel)
         }
     }
 
@@ -241,11 +243,13 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
                 interceptDnsForAll = prefs.passiveDnsMonitor,
             )
             prefsRepo.setBootDaemonEnabled(enabled && ok)
-            container.statusBanner.value = when {
-                !enabled -> "Auto-start after reboot turned off"
-                ok -> "Auto-start after reboot is ready"
-                else -> "Could not save startup script (root access needed)"
-            }
+            container.postBanner(
+                when {
+                    !enabled -> R.string.banner_boot_off
+                    ok -> R.string.banner_boot_ready
+                    else -> R.string.banner_boot_need_root
+                }
+            )
         }
     }
 
@@ -281,7 +285,7 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
     fun resetFeatureGuides() {
         viewModelScope.launch {
             prefsRepo.resetFeatureGuides()
-            container.statusBanner.value = "Feature tips reset — they will appear again next time you use each option"
+            container.postBanner(R.string.banner_guides_reset)
         }
     }
 
@@ -295,7 +299,7 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
             dao.clearDomainStats()
             dao.clearAlerts()
             bodyFileStore.clearAll()
-            container.statusBanner.value = "Cleared all captured traffic, alerts, and stats"
+            container.postBanner(R.string.banner_history_cleared)
         }
     }
 
@@ -323,7 +327,10 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
             fileResult.onSuccess { file ->
                 ExportManager.shareFile(context, file, "text/plain", "Share BigEye Diagnostics")
             }.onFailure { err ->
-                container.statusBanner.value = "Could not export diagnostics: ${err.message}"
+                container.postBanner(
+                    R.string.banner_diagnostics_export_failed,
+                    err.message ?: container.getString(R.string.banner_unknown_error),
+                )
             }
         }
     }

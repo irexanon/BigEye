@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -137,20 +139,28 @@ fun InspectorScreen(
             testTag = "captures_search_bar",
             onOpenSettings = onOpenSettings,
             extraActions = {
-                IconButton(
-                    onClick = onToggleRootEngine,
-                    modifier = Modifier.testTag("captures_toggle_engine_button"),
-                ) {
-                    Icon(
-                        imageVector = if (daemonState.running) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                        contentDescription = if (daemonState.running) {
-                            stringResource(R.string.cd_stop_capture)
-                        } else {
-                            stringResource(R.string.cd_start_capture)
-                        },
-                        tint = if (daemonState.running) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (daemonState.running || lazyFlows.itemCount > 0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (daemonState.running) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        IconButton(
+                            onClick = onToggleRootEngine,
+                            modifier = Modifier.testTag("captures_toggle_engine_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (daemonState.running) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                                contentDescription = if (daemonState.running) {
+                                    stringResource(R.string.cd_stop_capture)
+                                } else {
+                                    stringResource(R.string.cd_start_capture)
+                                },
+                                tint = if (daemonState.running) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                 }
             },
         )
@@ -186,27 +196,43 @@ fun InspectorScreen(
         when (currentSubTab) {
             InspectorSubTab.FLOWS -> {
                 Column(modifier = Modifier.fillMaxSize()) {
+                val hasCapturedFlows = lazyFlows.itemCount > 0
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 720.dp)
                         .align(Alignment.CenterHorizontally)
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = if (daemonState.running) {
-                            stringResource(R.string.inspector_proxy_online, prefs.proxyPort)
-                        } else {
-                            stringResource(R.string.inspector_proxy_offline)
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (daemonState.running) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f),
-                    )
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (daemonState.running) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(8.dp),
+                        ) {}
+                        Text(
+                            text = if (daemonState.running) {
+                                stringResource(R.string.inspector_proxy_online, prefs.proxyPort)
+                            } else {
+                                stringResource(R.string.inspector_proxy_offline)
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (daemonState.running) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     SplitExportButton(
+                        enabled = hasCapturedFlows,
+                        emphasized = hasCapturedFlows,
                         onSelectFormat = { fmt -> pendingExportFormat = fmt },
                         testTag = "captures_export_button",
                     )

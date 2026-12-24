@@ -3,10 +3,11 @@ package com.example.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import kotlinx.coroutines.CancellationException
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,6 +28,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BarChart
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -51,7 +55,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,6 +93,7 @@ import com.example.ui.navigation.OverviewRoute
 import com.example.ui.navigation.RulesRoute
 import com.example.ui.navigation.SettingsRoute
 import com.example.ui.navigation.SetupRoute
+import com.example.ui.navigation.TopLevelRoute
 import com.example.ui.screens.ActivityScreen
 import com.example.ui.screens.AppDetailScreen
 import com.example.ui.screens.AppsScreen
@@ -112,7 +116,7 @@ import com.example.ui.viewmodel.RulesAndSetupViewModel
 import com.example.ui.viewmodel.ShellViewModel
 
 private data class TopLevelDestination(
-    val route: Any,
+    val route: TopLevelRoute,
     @StringRes val labelRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
@@ -217,7 +221,7 @@ fun BigEyeAppShell(
     val needsAttention = shellState.rootStatus == RootStatus.DENIED ||
         shellState.activeAlerts.isNotEmpty()
 
-    fun navigateTopLevel(destRoute: Any) {
+    fun navigateTopLevel(destRoute: TopLevelRoute) {
         navController.navigate(destRoute) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -229,6 +233,7 @@ fun BigEyeAppShell(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
+        val useWideRail = maxWidth >= 1200.dp
         val useTwoPane = maxWidth >= 840.dp && maxHeight >= 480.dp
 
         Scaffold(
@@ -239,12 +244,13 @@ fun BigEyeAppShell(
                 if (!useRail && isTopLevel) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        tonalElevation = 0.dp,
                     ) {
                         TOP_LEVEL_DESTINATIONS.forEach { dest ->
                             val selected = currentDest?.hasRoute(dest.route::class) == true
                             val showDot = needsAttention && dest.route == OverviewRoute && !selected
                             val iconScale by animateFloatAsState(
-                                targetValue = if (selected) 1.12f else 1f,
+                                targetValue = if (selected) 1.1f else 1f,
                                 animationSpec = BigEyeMotion.spatialSpec(),
                                 label = "navIconScale_${dest.testTag}",
                             )
@@ -263,10 +269,19 @@ fun BigEyeAppShell(
                                         )
                                     }
                                 },
-                                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
+                                label = {
+                                    Text(
+                                        text = stringResource(dest.labelRes),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                                 ),
                                 modifier = Modifier.testTag(dest.testTag),
@@ -285,7 +300,19 @@ fun BigEyeAppShell(
                 if (useRail && isTopLevel) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.statusBarsPadding(),
+                        header = if (useWideRail) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Outlined.Shield,
+                                    contentDescription = stringResource(R.string.app_name),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
+                                )
+                            }
+                        } else null,
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .then(if (useWideRail) Modifier.width(104.dp) else Modifier),
                     ) {
                         TOP_LEVEL_DESTINATIONS.forEach { dest ->
                             val selected = currentDest?.hasRoute(dest.route::class) == true
@@ -302,6 +329,7 @@ fun BigEyeAppShell(
                                     }
                                 },
                                 label = { Text(stringResource(dest.labelRes), maxLines = 1) },
+                                alwaysShowLabel = useWideRail || selected,
                                 modifier = Modifier.testTag(dest.testTag),
                             )
                         }
@@ -378,8 +406,13 @@ fun BigEyeAppShell(
                             }
                             composable<AppsRoute> {
                                 if (useTwoPane) {
-                                    BackHandler(enabled = selectedPaneAppUid != null) {
-                                        selectedPaneAppUid = null
+                                    PredictiveBackHandler(enabled = selectedPaneAppUid != null) { progress ->
+                                        try {
+                                            progress.collect { }
+                                            selectedPaneAppUid = null
+                                        } catch (_: CancellationException) {
+                                            // Back gesture cancelled — keep selection open
+                                        }
                                     }
                                     Row(modifier = Modifier.fillMaxSize()) {
                                         Box(modifier = Modifier.weight(0.44f).fillMaxHeight()) {
@@ -390,7 +423,12 @@ fun BigEyeAppShell(
                                                 onOpenSetup = { navController.navigate(SetupRoute) },
                                             )
                                         }
-                                        VerticalDivider(modifier = Modifier.width(1.dp).fillMaxHeight())
+                                        Spacer(
+                                            modifier = Modifier
+                                                .width(1.dp)
+                                                .fillMaxHeight()
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        )
                                         Box(modifier = Modifier.weight(0.56f).fillMaxHeight()) {
                                             val uid = selectedPaneAppUid
                                             if (uid != null) {
@@ -434,8 +472,13 @@ fun BigEyeAppShell(
                             }
                             composable<ActivityRoute> {
                                 if (useTwoPane) {
-                                    BackHandler(enabled = selectedPaneTimelineUid != null) {
-                                        selectedPaneTimelineUid = null
+                                    PredictiveBackHandler(enabled = selectedPaneTimelineUid != null) { progress ->
+                                        try {
+                                            progress.collect { }
+                                            selectedPaneTimelineUid = null
+                                        } catch (_: CancellationException) {
+                                            // Back gesture cancelled — keep selection open
+                                        }
                                     }
                                     Row(modifier = Modifier.fillMaxSize()) {
                                         Box(modifier = Modifier.weight(0.46f).fillMaxHeight()) {
@@ -446,7 +489,12 @@ fun BigEyeAppShell(
                                                 onOpenSettings = { navController.navigate(SettingsRoute) },
                                             )
                                         }
-                                        VerticalDivider(modifier = Modifier.width(1.dp).fillMaxHeight())
+                                        Spacer(
+                                            modifier = Modifier
+                                                .width(1.dp)
+                                                .fillMaxHeight()
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        )
                                         Box(modifier = Modifier.weight(0.54f).fillMaxHeight()) {
                                             val uid = selectedPaneTimelineUid
                                             if (uid != null) {
@@ -478,8 +526,13 @@ fun BigEyeAppShell(
                             }
                             composable<InspectorRoute> {
                                 if (useTwoPane) {
-                                    BackHandler(enabled = selectedPaneFlowId != null) {
-                                        selectedPaneFlowId = null
+                                    PredictiveBackHandler(enabled = selectedPaneFlowId != null) { progress ->
+                                        try {
+                                            progress.collect { }
+                                            selectedPaneFlowId = null
+                                        } catch (_: CancellationException) {
+                                            // Back gesture cancelled — keep selection open
+                                        }
                                     }
                                     Row(modifier = Modifier.fillMaxSize()) {
                                         Box(modifier = Modifier.weight(0.48f).fillMaxHeight()) {
@@ -493,7 +546,12 @@ fun BigEyeAppShell(
                                                 onOpenFullDiagnostics = { navController.navigate(SetupRoute) },
                                             )
                                         }
-                                        VerticalDivider(modifier = Modifier.width(1.dp).fillMaxHeight())
+                                        Spacer(
+                                            modifier = Modifier
+                                                .width(1.dp)
+                                                .fillMaxHeight()
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        )
                                         Box(modifier = Modifier.weight(0.52f).fillMaxHeight()) {
                                             val fid = selectedPaneFlowId
                                             if (fid != null) {

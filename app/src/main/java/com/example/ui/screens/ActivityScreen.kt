@@ -44,6 +44,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +58,7 @@ import androidx.paging.compose.itemKey
 import com.example.R
 import com.example.data.local.ConnectionEventEntity
 import com.example.ui.common.AppIconAvatar
+import com.example.ui.common.BigEyeLoadingIndicator
 import com.example.ui.common.BigEyeTopSearchHeader
 import com.example.ui.common.InlineEmptyMessage
 import com.example.ui.common.MorphingCaptureFab
@@ -100,6 +105,9 @@ fun ActivityScreen(
     )
 
     val displayCount = if (livePaused) frozenConnections.size else lazyPagingItems.itemCount
+    val isLoading = !livePaused &&
+        lazyPagingItems.itemCount == 0 &&
+        lazyPagingItems.loadState.refresh is LoadState.Loading
     val isEmpty = if (livePaused) {
         frozenConnections.isEmpty()
     } else {
@@ -166,7 +174,9 @@ fun ActivityScreen(
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("live_status_label"),
+                        modifier = Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("live_status_label"),
                     )
                 }
                 Text(
@@ -196,7 +206,25 @@ fun ActivityScreen(
                 }
             }
 
-            if (isEmpty) {
+            if (isLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        BigEyeLoadingIndicator()
+                        Text(
+                            text = stringResource(R.string.loading_live_title),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                }
+            } else if (isEmpty) {
                 InlineEmptyMessage(
                     title = stringResource(R.string.empty_connections_title),
                     body = stringResource(R.string.empty_connections_body),
@@ -294,17 +322,33 @@ private fun ConnectionEventRow(
     val isDomainBlocked = targetDomain.isNotBlank() &&
         "${conn.uid}:${targetDomain.lowercase()}" in blockedKeys
 
+    val domainActionLabel = if (isDomainBlocked) stringResource(R.string.action_unblock_domain)
+    else stringResource(R.string.action_block_domain)
+    val blockAppLabel = stringResource(R.string.action_block_app)
+    val rowA11yActions = buildList {
+        if (targetDomain.isNotBlank()) {
+            add(
+                CustomAccessibilityAction(domainActionLabel) {
+                    onToggleDomainBlock(conn.uid, targetDomain)
+                    true
+                }
+            )
+        }
+        add(
+            CustomAccessibilityAction(blockAppLabel) {
+                onToggleAppBlock(conn.uid, conn.packageName)
+                true
+            }
+        )
+    }
+
     TouchPointMenuBox(
         onClick = { onOpenAppDetail(conn.uid) },
+        accessibilityActions = rowA11yActions,
         menuContent = { dismiss ->
             if (targetDomain.isNotBlank()) {
                 DropdownMenuItem(
-                    text = {
-                        Text(
-                            if (isDomainBlocked) stringResource(R.string.action_unblock_domain)
-                            else stringResource(R.string.action_block_domain)
-                        )
-                    },
+                    text = { Text(domainActionLabel) },
                     leadingIcon = {
                         Icon(
                             if (isDomainBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
@@ -318,7 +362,7 @@ private fun ConnectionEventRow(
                 )
             }
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_block_app)) },
+                text = { Text(blockAppLabel) },
                 leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
                 onClick = {
                     onToggleAppBlock(conn.uid, conn.packageName)

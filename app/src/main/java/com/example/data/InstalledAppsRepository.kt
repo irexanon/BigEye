@@ -29,6 +29,9 @@ class InstalledAppsRepository(private val context: Context) {
     private val _apps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     val apps: StateFlow<List<InstalledAppInfo>> = _apps.asStateFlow()
 
+    private val _isLoaded = MutableStateFlow(false)
+    val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
+
     @Volatile
     private var uidMap: Map<Int, InstalledAppInfo> = emptyMap()
 
@@ -66,6 +69,7 @@ class InstalledAppsRepository(private val context: Context) {
         }
         uidMap = map
         _apps.value = list
+        _isLoaded.value = true
     }
 
     fun resolveByUid(uid: Int): InstalledAppInfo? = uidMap[uid]

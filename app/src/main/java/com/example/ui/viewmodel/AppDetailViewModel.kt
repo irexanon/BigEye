@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BigEyeContainer
+import com.example.R
 import com.example.data.InstalledAppInfo
 import com.example.data.local.AppDomainStatsEntity
 import com.example.data.local.AppInspectionPolicyEntity
@@ -152,11 +153,10 @@ class AppDetailViewModel(private val container: BigEyeContainer) : ViewModel() {
                     .copy(blockNetwork = nextBlocked, updatedAt = System.currentTimeMillis())
             )
             container.syncDaemonIfRunning()
-            container.statusBanner.value = if (nextBlocked) {
-                "Blocked all internet access for $packageName"
-            } else {
-                "Allowed internet access for $packageName"
-            }
+            container.postBanner(
+                if (nextBlocked) R.string.banner_blocked_app_all else R.string.banner_allowed_app_all,
+                packageName,
+            )
         }
     }
 
@@ -171,17 +171,13 @@ class AppDetailViewModel(private val container: BigEyeContainer) : ViewModel() {
             val xp = xposedMonitor.status.value
             val trustReady = caManager.caStatus.value.isReadyForMitm ||
                 (xp.isServiceBound && xp.caSyncedToLsposed && xp.scopedPackages.isNotEmpty())
-            container.statusBanner.value = if (nextInspect && !trustReady) {
-                if (xp.isServiceBound) {
-                    "Deep Capture on for $packageName. Select it in LSPosed Manager to trust BigEye's certificate."
-                } else {
-                    "Deep Capture on for $packageName. Install the HTTPS certificate in Setup to read encrypted requests."
-                }
-            } else if (nextInspect) {
-                "Deep Capture on for $packageName — reopen the app to see its requests"
-            } else {
-                "Deep Capture turned off for $packageName"
+            val msgRes = when {
+                nextInspect && !trustReady && xp.isServiceBound -> R.string.banner_deep_on_need_lsposed
+                nextInspect && !trustReady -> R.string.banner_deep_on_need_ca
+                nextInspect -> R.string.banner_deep_on_ready
+                else -> R.string.banner_deep_off
             }
+            container.postBanner(msgRes, packageName)
             container.syncDaemonIfRunning()
         }
     }
@@ -194,7 +190,7 @@ class AppDetailViewModel(private val container: BigEyeContainer) : ViewModel() {
             if (existing != null && existing.blockTraffic) {
                 dao.deleteDomainRule(existing.id)
                 container.syncDaemonIfRunning()
-                container.undoDomainEvent.value = UndoableDomainUnblock(existing, "Allowed $cleanDomain again")
+                container.postUndoDomain(existing, R.string.banner_allowed_domain_again, cleanDomain)
                 return@launch
             }
             dao.upsertDomainRule(
@@ -208,7 +204,7 @@ class AppDetailViewModel(private val container: BigEyeContainer) : ViewModel() {
                 )
             )
             container.syncDaemonIfRunning()
-            container.statusBanner.value = "Blocked $cleanDomain safely without affecting other websites"
+            container.postBanner(R.string.banner_blocked_domain_safe, cleanDomain)
         }
     }
 

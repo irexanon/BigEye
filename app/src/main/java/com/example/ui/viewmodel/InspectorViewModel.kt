@@ -8,6 +8,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.example.BigEyeContainer
+import com.example.R
 import com.example.capture.ExportFormat
 import com.example.capture.ExportManager
 import com.example.data.InstalledAppInfo
@@ -88,31 +89,30 @@ class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
         policies.filter { it.inspectHttps }.map { p -> p to byUid[p.uid] }
     }.flowOn(Dispatchers.Default)
 
-    val uiState: StateFlow<InspectorUiState> = combine(
-        filterGroupFlow,
-        inspectedGroupFlow,
+    private val envGroupFlow = combine(
         rootShell.daemonState,
         caManager.caStatus,
         xposedMonitor.status,
         prefsRepo.preferencesFlow,
-    ) { values ->
-        val fg = values[0] as InspectorFilterGroup
-        @Suppress("UNCHECKED_CAST")
-        val inspected = values[1] as List<Pair<AppInspectionPolicyEntity, InstalledAppInfo?>>
-        val daemon = values[2] as DaemonRuntimeState
-        val ca = values[3] as CaStatus
-        val xp = values[4] as XposedStatusSnapshot
-        val prefs = values[5] as UserPreferences
+    ) { daemon, ca, xp, prefs ->
+        InspectorEnvGroup(daemon, ca, xp, prefs)
+    }
+
+    val uiState: StateFlow<InspectorUiState> = combine(
+        filterGroupFlow,
+        inspectedGroupFlow,
+        envGroupFlow,
+    ) { fg, inspected, env ->
         InspectorUiState(
             searchQuery = fg.query,
             subTab = fg.tab,
             selectedChip = fg.chip,
             rules = fg.rules,
             inspectedApps = inspected,
-            daemonState = daemon,
-            caStatus = ca,
-            xposedStatus = xp,
-            prefs = prefs,
+            daemonState = env.daemon,
+            caStatus = env.ca,
+            xposedStatus = env.xp,
+            prefs = env.prefs,
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), InspectorUiState())
@@ -166,15 +166,15 @@ class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
             val (certPem, _) = caManager.ensureRootCa()
             val synced = xposedMonitor.syncCaCertPem(certPem)
             xposedMonitor.refresh()
-            container.statusBanner.value = if (synced) {
+            if (synced) {
                 val scopedCount = xposedMonitor.status.value.scopedPackages.size
                 if (scopedCount > 0) {
-                    "Certificate synced to LSPosed for $scopedCount selected apps."
+                    container.postBanner(R.string.banner_lsposed_synced_count, scopedCount)
                 } else {
-                    "Certificate synced. Now check your target apps inside LSPosed Manager."
+                    container.postBanner(R.string.banner_lsposed_synced_scope)
                 }
             } else {
-                "LSPosed isn't active yet. Enable the BigEye module in LSPosed Manager first."
+                container.postBanner(R.string.banner_lsposed_inactive)
             }
         }
     }
@@ -184,8 +184,8 @@ class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
             val res = caManager.installToSystemTrustStore(bootScript)
             prefsRepo.setBootCaScriptEnabled(bootScript)
             container.statusBanner.value = res.fold(
-                onSuccess = { it.lastMessage.ifBlank { "HTTPS certificate installed and ready." } },
-                onFailure = { it.message ?: "Could not install certificate" },
+                onSuccess = { it.lastMessage.ifBlank { container.getString(R.string.banner_ca_installed) } },
+                onFailure = { it.message ?: container.getString(R.string.banner_ca_install_failed) },
             )
         }
     }
@@ -206,11 +206,10 @@ class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
                     pcapEnabled = prefs.pcapCaptureEnabled,
                 )
             }
-            container.statusBanner.value = if (synced) {
-                "Generated new Root CA and synced to LSPosed."
-            } else {
-                "Generated new Root CA. Sync in LSPosed or mount System CA."
-            }
+            container.postBanner(
+                if (synced) R.string.banner_ca_regenerated_synced
+                else R.string.banner_ca_regenerated_unsynced
+            )
         }
     }
 
@@ -238,7 +237,10 @@ class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
             fileResult.onSuccess { file ->
                 ExportManager.shareFile(context, file, format.mimeType, "Export ${format.label}")
             }.onFailure { err ->
-                container.statusBanner.value = "Export failed: ${err.message}"
+                container.postBanner(
+                    R.string.banner_export_failed,
+                    err.message ?: container.getString(R.string.banner_unknown_error),
+                )
             }
         }
     }
@@ -250,5 +252,12 @@ class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
         val tab: InspectorSubTab,
         val chip: FlowFilterChip,
         val rules: List<RewriteRuleEntity>,
+    )
+
+    private data class InspectorEnvGroup(
+        val daemon: DaemonRuntimeState,
+        val ca: CaStatus,
+        val xp: XposedStatusSnapshot,
+        val prefs: UserPreferences,
     )
 }

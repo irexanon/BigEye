@@ -2,29 +2,33 @@ package com.example.ui.navigation
 
 import kotlinx.serialization.Serializable
 
-@Serializable
-data object OverviewRoute
+sealed interface BigEyeRoute
+
+sealed interface TopLevelRoute : BigEyeRoute
 
 @Serializable
-data object AppsRoute
+data object OverviewRoute : TopLevelRoute
 
 @Serializable
-data class AppDetailRoute(val uid: Int)
+data object AppsRoute : TopLevelRoute
 
 @Serializable
-data object ActivityRoute
+data class AppDetailRoute(val uid: Int) : BigEyeRoute
 
 @Serializable
-data object InspectorRoute
+data object ActivityRoute : TopLevelRoute
 
 @Serializable
-data class FlowDetailRoute(val flowId: Long)
+data object InspectorRoute : TopLevelRoute
 
 @Serializable
-data object RulesRoute
+data class FlowDetailRoute(val flowId: Long) : BigEyeRoute
 
 @Serializable
-data object SetupRoute
+data object RulesRoute : BigEyeRoute
 
 @Serializable
-data object SettingsRoute
+data object SetupRoute : BigEyeRoute
+
+@Serializable
+data object SettingsRoute : BigEyeRoute

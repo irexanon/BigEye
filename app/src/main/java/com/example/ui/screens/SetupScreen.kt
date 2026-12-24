@@ -66,6 +66,10 @@ import com.example.data.prefs.FeatureGuideId
 import com.example.root.RootStatus
 import com.example.ui.common.AlertContainerShape
 import com.example.ui.common.BigEyeFlexibleTopBar
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import com.example.ui.common.ExpressiveChecklistCard
 import com.example.ui.common.ExpressiveShapeKind
 import com.example.ui.common.FeatureGuideSheet
 import com.example.ui.common.SectionHeader
@@ -221,11 +225,12 @@ fun SetupContent(
                         contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
                         verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     ) {
-                        item(key = "panic_and_engine") {
-                            SetupEngineAndPanicColumn(
+                        item(key = "engine_action") {
+                            SetupEngineActionCard(
+                                rootGranted = rootStatus == RootStatus.GRANTED,
                                 daemonRunning = daemonState.running,
                                 onToggleRootEngine = onToggleRootEngine,
-                                onShowPanicConfirm = { showPanicConfirm = true },
+                                onRefreshDiagnostics = onRefreshDiagnostics,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -246,6 +251,18 @@ fun SetupContent(
                                 onSyncCaToLsposed = onSyncCaToLsposed,
                                 onInstallSystemCa = onInstallSystemCa,
                                 onOpenLsposed = onOpenLsposed,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        item(key = "recovery_header") {
+                            SectionHeader(
+                                title = stringResource(R.string.setup_section_recovery),
+                                modifier = Modifier.padding(top = 10.dp),
+                            )
+                        }
+                        item(key = "panic_recovery") {
+                            SetupPanicRecoveryCard(
+                                onShowPanicConfirm = { showPanicConfirm = true },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -309,11 +326,12 @@ fun SetupContent(
                     verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    item(key = "panic_and_engine") {
-                        SetupEngineAndPanicColumn(
+                    item(key = "engine_action") {
+                        SetupEngineActionCard(
+                            rootGranted = rootStatus == RootStatus.GRANTED,
                             daemonRunning = daemonState.running,
                             onToggleRootEngine = onToggleRootEngine,
-                            onShowPanicConfirm = { showPanicConfirm = true },
+                            onRefreshDiagnostics = onRefreshDiagnostics,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 720.dp),
@@ -407,6 +425,24 @@ fun SetupContent(
                             modifier = Modifier.widthIn(max = 720.dp),
                         )
                     }
+
+                    item(key = "recovery_header") {
+                        SectionHeader(
+                            title = stringResource(R.string.setup_section_recovery),
+                            modifier = Modifier
+                                .widthIn(max = 720.dp)
+                                .padding(top = 12.dp),
+                        )
+                    }
+
+                    item(key = "panic_recovery") {
+                        SetupPanicRecoveryCard(
+                            onShowPanicConfirm = { showPanicConfirm = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 720.dp),
+                        )
+                    }
                 }
             }
         }
@@ -481,90 +517,122 @@ fun SetupContent(
 }
 
 @Composable
-private fun SetupEngineAndPanicColumn(
+private fun SetupEngineActionCard(
+    rootGranted: Boolean,
     daemonRunning: Boolean,
     onToggleRootEngine: () -> Unit,
-    onShowPanicConfirm: () -> Unit,
+    onRefreshDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier.padding(bottom = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.padding(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Button(
-            onClick = onToggleRootEngine,
-            colors = if (daemonRunning) {
-                ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        if (!rootGranted && !daemonRunning) {
+            Button(
+                onClick = onRefreshDiagnostics,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                )
-            } else {
-                ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                )
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .testTag("setup_engine_toggle_button"),
-        ) {
-            Icon(
-                imageVector = if (daemonRunning) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                contentDescription = null,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (daemonRunning) stringResource(R.string.action_stop_engine)
-                else stringResource(R.string.action_start_engine)
-            )
-        }
-
-        Surface(
-            shape = AlertContainerShape,
-            color = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("setup_engine_toggle_button"),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ShapedIcon(
-                        icon = Icons.Outlined.Healing,
-                        shapeKind = ExpressiveShapeKind.COOKIE_9,
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
+                Icon(Icons.Outlined.AdminPanelSettings, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.action_grant_root))
+            }
+            Text(
+                text = stringResource(R.string.setup_root_gate_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        } else {
+            Button(
+                onClick = onToggleRootEngine,
+                colors = if (daemonRunning) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.panic_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = stringResource(R.string.panic_summary),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-                Button(
-                    onClick = onShowPanicConfirm,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("setup_panic_restore_button"),
-                ) {
-                    Text(stringResource(R.string.action_restore_network))
-                }
+                } else {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("setup_engine_toggle_button"),
+            ) {
+                Icon(
+                    imageVector = if (daemonRunning) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                    contentDescription = null,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (daemonRunning) stringResource(R.string.action_stop_engine)
+                    else stringResource(R.string.action_start_engine)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupPanicRecoveryCard(
+    onShowPanicConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = AlertContainerShape,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ShapedIcon(
+                    icon = Icons.Outlined.Healing,
+                    shapeKind = ExpressiveShapeKind.COOKIE_9,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                )
+                Text(
+                    text = stringResource(R.string.panic_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = stringResource(R.string.panic_summary),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Button(
+                onClick = onShowPanicConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("setup_panic_restore_button"),
+            ) {
+                Text(stringResource(R.string.action_restore_network))
             }
         }
     }
@@ -759,6 +827,7 @@ private fun SetupCaToolsColumn(
             onClick = onShareCa,
             leadingContent = { Icon(Icons.Outlined.Share, contentDescription = null) },
             headline = { Text(stringResource(R.string.setup_action_export_ca)) },
+            supportingContent = { Text(stringResource(R.string.ca_share_summary)) },
             modifier = Modifier.testTag("ca_share_button"),
         )
 
@@ -768,6 +837,7 @@ private fun SetupCaToolsColumn(
             onClick = onRegenerateRootCa,
             leadingContent = { Icon(Icons.Outlined.Autorenew, contentDescription = null) },
             headline = { Text(stringResource(R.string.ca_regenerate)) },
+            supportingContent = { Text(stringResource(R.string.ca_regenerate_summary)) },
             modifier = Modifier.testTag("ca_regenerate_button"),
         )
 
@@ -777,6 +847,7 @@ private fun SetupCaToolsColumn(
             onClick = onRemoveSystemCa,
             leadingContent = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
             headline = { Text(stringResource(R.string.ca_remove_apex)) },
+            supportingContent = { Text(stringResource(R.string.ca_remove_apex_summary)) },
             modifier = Modifier.testTag("ca_remove_button"),
         )
 
@@ -823,7 +894,7 @@ private fun SetupLsposedColumn(
                             xposedStatus.frameworkVersion,
                         )
                     } else {
-                        stringResource(R.string.lsposed_no_scope)
+                        stringResource(R.string.setup_open_lsposed_summary)
                     }
                 )
             },
@@ -873,6 +944,13 @@ private fun SetupDiagnosticsCard(
     )
 }
 
+private data class ChecklistBadgeStyle(
+    val label: String,
+    val containerColor: androidx.compose.ui.graphics.Color,
+    val contentColor: androidx.compose.ui.graphics.Color,
+    val icon: ImageVector?,
+)
+
 @Composable
 private fun HonestChecklistRow(
     index: Int,
@@ -886,50 +964,51 @@ private fun HonestChecklistRow(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val (badgeText, badgeBg, badgeFg) = when (status) {
-        HonestStatus.ON -> Triple(
-            stringResource(R.string.status_chip_on),
-            colors.primaryContainer,
-            colors.onPrimaryContainer,
+    val badgeStyle = when (status) {
+        HonestStatus.ON -> ChecklistBadgeStyle(
+            label = stringResource(R.string.status_chip_on),
+            containerColor = colors.primaryContainer,
+            contentColor = colors.onPrimaryContainer,
+            icon = Icons.Filled.CheckCircle,
         )
-        HonestStatus.OFF -> Triple(
-            stringResource(R.string.status_chip_off),
-            colors.surfaceContainerHighest,
-            colors.onSurfaceVariant,
+        HonestStatus.OFF -> ChecklistBadgeStyle(
+            label = stringResource(R.string.status_chip_off),
+            containerColor = colors.surfaceContainerHighest,
+            contentColor = colors.onSurfaceVariant,
+            icon = Icons.Outlined.RadioButtonUnchecked,
         )
-        HonestStatus.UNSUPPORTED -> Triple(
-            stringResource(R.string.status_chip_unsupported),
-            colors.surfaceContainerHighest,
-            colors.onSurfaceVariant,
+        HonestStatus.UNSUPPORTED -> ChecklistBadgeStyle(
+            label = stringResource(R.string.status_chip_unsupported),
+            containerColor = colors.surfaceContainerHighest,
+            contentColor = colors.onSurfaceVariant,
+            icon = null,
         )
-        HonestStatus.FAILED -> Triple(
-            stringResource(R.string.status_chip_failed),
-            colors.errorContainer,
-            colors.onErrorContainer,
+        HonestStatus.FAILED -> ChecklistBadgeStyle(
+            label = stringResource(R.string.status_chip_failed),
+            containerColor = colors.errorContainer,
+            contentColor = colors.onErrorContainer,
+            icon = Icons.Outlined.ErrorOutline,
         )
     }
 
-    SegmentedListItem(
+    ExpressiveChecklistCard(
         index = index,
         count = count,
-        onClick = onClick,
-        leadingContent = {
-            ShapedIcon(
-                icon = icon,
-                shapeKind = shapeKind,
-                containerColor = if (status == HonestStatus.ON) colors.primaryContainer else colors.surfaceContainerHighest,
-                contentColor = if (status == HonestStatus.ON) colors.onPrimaryContainer else colors.onSurfaceVariant,
-            )
-        },
-        headline = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = { Text(summary, maxLines = 3, overflow = TextOverflow.Ellipsis) },
-        trailingContent = {
+        icon = icon,
+        shapeKind = shapeKind,
+        iconContainerColor = if (status == HonestStatus.ON) colors.primaryContainer else colors.surfaceContainerHighest,
+        iconContentColor = if (status == HonestStatus.ON) colors.onPrimaryContainer else colors.onSurfaceVariant,
+        title = title,
+        summary = summary,
+        badge = {
             SmallBadge(
-                text = badgeText,
-                containerColor = badgeBg,
-                contentColor = badgeFg,
+                text = badgeStyle.label,
+                containerColor = badgeStyle.containerColor,
+                contentColor = badgeStyle.contentColor,
+                leadingIcon = badgeStyle.icon,
             )
         },
+        onClick = onClick,
         modifier = Modifier.testTag(testTag),
     )
 }

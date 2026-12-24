@@ -5,6 +5,7 @@ import android.os.Process
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BigEyeContainer
+import com.example.R
 import com.example.capture.ExportFormat
 import com.example.capture.ExportManager
 import com.example.data.local.TrafficFlowEntity
@@ -130,7 +131,7 @@ class FlowDetailViewModel(private val container: BigEyeContainer) : ViewModel() 
             _replayResult.value = result.getOrElse { err ->
                 ReplayResultState(
                     isLoading = false,
-                    error = err.message ?: "Replay failed",
+                    error = err.message ?: container.getString(R.string.banner_replay_failed),
                 )
             }
         }
@@ -150,7 +151,10 @@ class FlowDetailViewModel(private val container: BigEyeContainer) : ViewModel() 
             fileResult.onSuccess { file ->
                 ExportManager.shareFile(context, file, format.mimeType, "Export ${format.label}")
             }.onFailure { err ->
-                container.statusBanner.value = "Export failed: ${err.message}"
+                container.postBanner(
+                    R.string.banner_export_failed,
+                    err.message ?: container.getString(R.string.banner_unknown_error),
+                )
             }
         }
     }

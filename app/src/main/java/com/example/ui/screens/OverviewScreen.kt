@@ -4,11 +4,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,6 +50,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,7 +79,6 @@ import com.example.ui.common.WavyCaptureBar
 import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.common.formatRelativeTime
-import com.example.ui.common.rememberAnimationsEnabled
 import com.example.ui.common.sharedElementIfAvailable
 import com.example.ui.theme.HeroTotalStyle
 import com.example.ui.theme.RowStatStyle
@@ -156,17 +154,27 @@ fun OverviewContent(
     var selectedBucketIdx by remember(selectedRange) { mutableStateOf<Int?>(null) }
 
     val labelNow = stringResource(R.string.label_now)
-    val chartBuckets = List(
-        when (selectedRange) {
+    val bucketLabels = remember(selectedRange, labelNow) {
+        val count = when (selectedRange) {
             TimeRangeFilter.DAY -> 24
             TimeRangeFilter.WEEK -> 14
             TimeRangeFilter.MONTH -> 15
         }
-    ) { idx -> idx }.let { indices ->
-        val count = indices.size
+        List(count) { i ->
+            when {
+                i == count - 1 -> labelNow
+                selectedRange == TimeRangeFilter.DAY -> "${-(count - 1 - i)}h"
+                selectedRange == TimeRangeFilter.WEEK -> "${-((count - 1 - i) / 2)}d"
+                else -> "${-((count - 1 - i) * 2)}d"
+            }
+        }
+    }
+    val chartBuckets = remember(buckets, selectedRange, bucketLabels) {
+        val count = bucketLabels.size
         val windowMs = selectedRange.durationMs
         val step = windowMs / count
-        val now = System.currentTimeMillis()
+        val now = buckets.maxOfOrNull { it.timestampMs }?.coerceAtLeast(System.currentTimeMillis())
+            ?: System.currentTimeMillis()
         val sent = LongArray(count)
         val recv = LongArray(count)
         val blocked = IntArray(count)
@@ -178,17 +186,11 @@ fun OverviewContent(
             recv[idx] += b.receivedBytes
             blocked[idx] += b.blockedCount
         }
-        indices.map { i ->
+        List(count) { i ->
             val slotEnd = now - (count - 1 - i) * step
-            val label = when {
-                i == count - 1 -> labelNow
-                selectedRange == TimeRangeFilter.DAY -> stringResource(R.string.label_hours_ago, count - 1 - i)
-                selectedRange == TimeRangeFilter.WEEK -> stringResource(R.string.label_days_ago, (count - 1 - i) / 2)
-                else -> stringResource(R.string.label_days_ago, (count - 1 - i) * 2)
-            }
             ActivityBucketUi(
                 index = i,
-                label = label,
+                label = bucketLabels[i],
                 sentBytes = sent[i],
                 receivedBytes = recv[i],
                 blockedCount = blocked[i],
@@ -224,16 +226,22 @@ fun OverviewContent(
             placeholder = stringResource(R.string.overview_search_hint),
             testTag = "overview_search_bar",
             onOpenSettings = onOpenSettings,
-            settingsBadge = rootStatus == RootStatus.DENIED,
+            settingsBadge = false,
             extraActions = {
-                IconButton(
-                    onClick = onOpenRules,
-                    modifier = Modifier.testTag("overview_rules_button"),
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = stringResource(R.string.shortcut_rules_title),
-                    )
+                    IconButton(
+                        onClick = onOpenRules,
+                        modifier = Modifier.testTag("overview_rules_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = stringResource(R.string.shortcut_rules_title),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             },
         )
@@ -541,28 +549,23 @@ private fun OverviewStatusBar(
     Row(
         modifier = modifier.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                },
         ) {
-            val animEnabled = rememberAnimationsEnabled()
-            val dotScale = if (running && rootStatus != RootStatus.DENIED && animEnabled) {
-                val pulse = rememberInfiniteTransition(label = "overviewStatusPulse")
-                pulse.animateFloat(
-                    initialValue = 0.85f,
-                    targetValue = 1.25f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 1000),
-                        repeatMode = RepeatMode.Reverse,
-                    ),
-                    label = "overviewDotScale",
-                ).value
-            } else {
-                1f
-            }
+            // Keep WavyCaptureBar as the single ambient loop on Overview; use a crisp spring pop here.
+            val dotScale by animateFloatAsState(
+                targetValue = if (running && rootStatus != RootStatus.DENIED) 1.15f else 1f,
+                animationSpec = BigEyeMotion.spatialSpec(),
+                label = "overviewDotScale",
+            )
             Surface(
                 shape = CircleShape,
                 color = when {
@@ -581,7 +584,7 @@ private fun OverviewStatusBar(
                 text = statusText,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("overview_status_text"),
             )
@@ -731,7 +734,7 @@ private fun OverviewHeroCard(
                 )
                 StatPillChip(
                     label = stringResource(R.string.label_screen_off),
-                    value = "↑ ${formatBytes(screenOffTx)}",
+                    value = formatBytes(screenOffTx),
                     onClick = { onOpenTimeline(ConnectionFilterChip.UPLOADS) },
                     modifier = Modifier.weight(1f),
                 )
@@ -785,24 +788,28 @@ private fun OverviewEmptyCard(
     onOpenSetup: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    InlineEmptyMessage(
-        title = when {
-            rootStatus == RootStatus.DENIED -> stringResource(R.string.root_required_banner_title)
-            running -> stringResource(R.string.empty_overview_listening_title)
-            else -> stringResource(R.string.empty_overview_title)
-        },
-        body = when {
-            rootStatus == RootStatus.DENIED -> stringResource(R.string.root_required_banner_body)
-            running -> stringResource(R.string.empty_overview_listening_body)
-            else -> stringResource(R.string.empty_overview_body)
-        },
-        icon = Icons.Outlined.Security,
-        actionLabel = if (rootStatus == RootStatus.DENIED) {
-            stringResource(R.string.action_open_setup)
-        } else null,
-        onAction = if (rootStatus == RootStatus.DENIED) onOpenSetup else null,
-        modifier = modifier,
-    )
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        InlineEmptyMessage(
+            title = when {
+                rootStatus == RootStatus.DENIED -> stringResource(R.string.root_required_banner_title)
+                running -> stringResource(R.string.empty_overview_listening_title)
+                else -> stringResource(R.string.empty_overview_title)
+            },
+            body = when {
+                rootStatus == RootStatus.DENIED -> stringResource(R.string.root_required_banner_body)
+                running -> stringResource(R.string.empty_overview_listening_body)
+                else -> stringResource(R.string.empty_overview_body)
+            },
+            icon = Icons.Outlined.Security,
+            compact = true,
+            actionLabel = null,
+            onAction = null,
+        )
+    }
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -875,18 +882,26 @@ private fun TopAppOverviewRow(
             )
         },
         trailingContent = {
-            Column(horizontalAlignment = Alignment.End) {
+            if (app.bytesSent == 0L && app.bytesReceived == 0L) {
                 Text(
-                    text = "↑ ${formatBytes(app.bytesSent)}",
+                    text = "—",
                     style = RowStatStyle,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                 )
-                Text(
-                    text = "↓ ${formatBytes(app.bytesReceived)}",
-                    style = RowStatStyle,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+            } else {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "↑ ${formatBytes(app.bytesSent)}",
+                        style = RowStatStyle,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "↓ ${formatBytes(app.bytesReceived)}",
+                        style = RowStatStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         },
         modifier = modifier,
@@ -914,7 +929,7 @@ private fun StatPillChip(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(

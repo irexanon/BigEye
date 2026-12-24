@@ -46,8 +46,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -115,11 +118,15 @@ fun AppDetailScreen(
     var showDeepCaptureGuide by remember { mutableStateOf(false) }
 
     val labelNow = stringResource(R.string.label_now)
-    val chartBuckets = run {
+    val chartBuckets = remember(buckets, flows, labelNow) {
         val bucketCount = 12
         val windowMs = 86_400_000L
         val step = windowMs / bucketCount
-        val now = System.currentTimeMillis()
+        val latestEvent = maxOf(
+            buckets.maxOfOrNull { it.bucketStartMs } ?: 0L,
+            flows.maxOfOrNull { it.timestamp } ?: 0L,
+        )
+        val now = latestEvent.coerceAtLeast(System.currentTimeMillis())
         val sent = LongArray(bucketCount)
         val recv = LongArray(bucketCount)
         val blocked = IntArray(bucketCount)
@@ -143,7 +150,7 @@ fun AppDetailScreen(
             val slotEnd = now - (bucketCount - 1 - i) * step
             ActivityBucketUi(
                 index = i,
-                label = if (i == bucketCount - 1) labelNow else stringResource(R.string.label_hours_ago, (bucketCount - 1 - i) * 2),
+                label = if (i == bucketCount - 1) labelNow else "-${(bucketCount - 1 - i) * 2}h",
                 sentBytes = sent[i],
                 receivedBytes = recv[i],
                 blockedCount = blocked[i],
@@ -159,10 +166,15 @@ fun AppDetailScreen(
     val bgTotal = (appStats?.backgroundTxBytes ?: 0L) + (appStats?.backgroundRxBytes ?: 0L)
 
     val context = LocalContext.current
-    val seedColor = remember(appInfo?.packageName) {
+    val seedColor by produceState<Color?>(initialValue = null, appInfo?.packageName) {
         val pkg = appInfo?.packageName
-        if (pkg.isNullOrBlank()) null
-        else runCatching { extractAppSeedColor(context.packageManager.getApplicationIcon(pkg)) }.getOrNull()
+        value = if (pkg.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                runCatching { extractAppSeedColor(context.packageManager.getApplicationIcon(pkg)) }.getOrNull()
+            }
+        }
     }
 
     BigEyeSeededTheme(seedColor = seedColor) {

@@ -48,6 +48,22 @@ class BigEyeContainer(application: Application) {
             pcapEnabled = prefs.pcapCaptureEnabled,
         )
     }
+
+    fun getString(@androidx.annotation.StringRes resId: Int, vararg args: Any): String =
+        if (args.isEmpty()) application.getString(resId)
+        else application.getString(resId, *args)
+
+    fun postBanner(@androidx.annotation.StringRes resId: Int, vararg args: Any) {
+        statusBanner.value = getString(resId, *args)
+    }
+
+    fun postUndoDomain(
+        rule: com.example.data.local.DomainRuleEntity,
+        @androidx.annotation.StringRes resId: Int,
+        vararg args: Any,
+    ) {
+        undoDomainEvent.value = UndoableDomainUnblock(rule, getString(resId, *args))
+    }
 }
 
 class BigEyeApplication : Application() {

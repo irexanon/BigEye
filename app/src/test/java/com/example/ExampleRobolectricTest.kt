@@ -7,10 +7,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
@@ -92,6 +94,8 @@ class ExampleRobolectricTest {
         assertEquals("Apps", baseContext.getString(R.string.nav_apps))
         assertEquals("Now", baseContext.getString(R.string.label_now))
         assertEquals("1.2 KB sent", baseContext.getString(R.string.flow_hero_sent, "1.2 KB"))
+        assertEquals("1 day", baseContext.resources.getQuantityString(R.plurals.setting_retention_days, 1, 1))
+        assertEquals("7 days", baseContext.resources.getQuantityString(R.plurals.setting_retention_days, 7, 7))
         assertTrue(baseContext.getString(R.string.notification_permission_denied_notice).isNotBlank())
     }
 
@@ -478,6 +482,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("setup_engine_toggle_button").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("setup_panic_restore_button"))
         composeRule.onNodeWithTag("setup_panic_restore_button").assertIsDisplayed()
     }
 
@@ -520,6 +525,8 @@ class ExampleRobolectricTest {
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_reset_guides_row"))
         composeRule.onNodeWithTag("settings_reset_guides_row").assertIsDisplayed().performClick()
         assertTrue(resetClicked)
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_about_card"))
+        composeRule.onNodeWithTag("settings_about_card").assertIsDisplayed()
     }
 
     @Test
@@ -643,5 +650,113 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("flow_hero_headline").assertIsDisplayed()
         composeRule.onNodeWithTag("flow_replay_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `OverviewContent formats zero-byte top app with em dash`() {
+        val state = OverviewUiState(
+            totals = TrafficTotals(
+                totalSent = 0L,
+                totalReceived = 0L,
+                blockedCount = 0,
+                totalFlows = 0,
+                pinningErrors = 0,
+                screenOffSent = 0L,
+                backgroundSent = 0L,
+            ),
+            topApps = listOf(
+                AppMonitorStatsEntity(
+                    uid = 10124,
+                    packageName = "com.example.idle",
+                    appName = "Idle App",
+                    bytesSent = 0L,
+                    bytesReceived = 0L,
+                    flowCount = 0,
+                    domainCount = 0,
+                    blockedCount = 0,
+                    lastDomain = "",
+                    lastActiveAt = System.currentTimeMillis(),
+                    isSystem = false,
+                )
+            ),
+            rootStatus = RootStatus.GRANTED,
+            daemonState = DaemonRuntimeState(running = true, activeConnections = 0),
+        )
+
+        composeRule.setContent {
+            BigEyeTheme(themeMode = ThemeMode.DARK, useDynamicColor = false) {
+                OverviewContent(
+                    state = state,
+                    onSetTimeRange = {},
+                    onSetSearchQuery = {},
+                    onToggleRootEngine = {},
+                    onDismissAlert = {},
+                    onOpenAppDetail = {},
+                    onOpenAppsTab = {},
+                    onOpenTimeline = {},
+                    onOpenInspector = {},
+                    onOpenRules = {},
+                    onOpenSetup = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("overview_app_10124"))
+        composeRule.onNodeWithTag("overview_app_10124").assertIsDisplayed()
+        composeRule.onNodeWithText("—", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `FlowDetailContent quick copy cURL button shows copied confirmation`() {
+        val flow = TrafficFlowEntity(
+            id = 2L,
+            uid = 10123,
+            packageName = "com.example.demo",
+            appName = "Demo Browser",
+            protocol = "HTTPS",
+            method = "POST",
+            scheme = "https",
+            host = "api.example.com",
+            port = 443,
+            path = "/v1/events",
+            statusCode = 201,
+            requestHeadersJson = "[]",
+            requestBody = """{"event":"ping"}""",
+            responseHeadersJson = "[]",
+            responseBody = """{"ok":true}""",
+            contentType = "application/json",
+            bytesSent = 128L,
+            bytesReceived = 64L,
+            durationMs = 19L,
+            tlsStatus = "DECRYPTED",
+            isPinnedError = false,
+            isRewritten = false,
+            isWebSocket = false,
+            timestamp = System.currentTimeMillis(),
+            isEncrypted = true,
+            remoteIp = "93.184.216.34",
+        )
+        composeRule.setContent {
+            BigEyeTheme(themeMode = ThemeMode.DARK, useDynamicColor = false) {
+                FlowDetailContent(
+                    flow = flow,
+                    fullRequestBody = flow.requestBody,
+                    fullResponseBody = flow.responseBody,
+                    replayResult = ReplayResultState(),
+                    onResetReplay = {},
+                    onSendReplay = { _, _, _, _ -> },
+                    onExport = {},
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("flow_quick_copy_curl_button"))
+        composeRule.onNodeWithTag("flow_quick_copy_curl_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("flow_quick_copy_curl_button").assertTextContains("Copied cURL")
     }
 }

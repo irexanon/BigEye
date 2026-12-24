@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import kotlinx.coroutines.CancellationException
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,12 +31,14 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -75,6 +78,7 @@ import com.example.R
 import com.example.root.RootStatus
 import com.example.ui.common.BigEyeFlexibleTopBar
 import com.example.ui.common.BigEyeMotion
+import com.example.ui.common.ExpressiveChecklistCard
 import com.example.ui.common.ExpressiveShapeKind
 import com.example.ui.common.Reveal
 import com.example.ui.common.SectionHeader
@@ -82,6 +86,7 @@ import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
 import com.example.ui.common.SegmentedSwitchRow
 import com.example.ui.common.ShapedIcon
+import com.example.ui.common.SmallBadge
 import com.example.ui.common.hasUsageAccessPermission
 import com.example.ui.common.openUsageAccessSettings
 import com.example.ui.viewmodel.ShellViewModel
@@ -114,8 +119,13 @@ fun FirstLaunchGuideScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    BackHandler(enabled = step > 0) {
-        step = (step - 1).coerceAtLeast(0)
+    PredictiveBackHandler(enabled = step > 0) { progress ->
+        try {
+            progress.collect { }
+            step = (step - 1).coerceAtLeast(0)
+        } catch (_: CancellationException) {
+            // Back gesture cancelled — stay on current step
+        }
     }
 
     Scaffold(
@@ -238,47 +248,67 @@ fun FirstLaunchGuideScreen(
                                 )
                             }
                             item {
-                                SegmentedListItem(
+                                val colors = MaterialTheme.colorScheme
+                                ExpressiveChecklistCard(
                                     index = 0,
                                     count = 1,
-                                    onClick = { viewModel.refreshDiagnostics() },
-                                    headline = {
-                                        Text(
-                                            when (rootStatus) {
-                                                RootStatus.GRANTED -> stringResource(R.string.status_root_granted)
-                                                RootStatus.CHECKING -> stringResource(R.string.status_root_checking)
-                                                RootStatus.DENIED -> stringResource(R.string.status_root_denied)
-                                            }
-                                        )
+                                    icon = Icons.Outlined.AdminPanelSettings,
+                                    shapeKind = ExpressiveShapeKind.COOKIE_9,
+                                    iconContainerColor = if (rootStatus == RootStatus.GRANTED) {
+                                        colors.primaryContainer
+                                    } else {
+                                        colors.surfaceContainerHighest
                                     },
-                                    supportingContent = {
-                                        Text(
-                                            if (rootStatus == RootStatus.GRANTED) {
-                                                stringResource(R.string.setup_step1_ok)
-                                            } else {
-                                                stringResource(R.string.setup_step1_fail)
-                                            }
-                                        )
+                                    iconContentColor = if (rootStatus == RootStatus.GRANTED) {
+                                        colors.onPrimaryContainer
+                                    } else {
+                                        colors.onSurfaceVariant
                                     },
-                                    leadingContent = {
-                                        ShapedIcon(
-                                            icon = Icons.Outlined.AdminPanelSettings,
-                                            shapeKind = ExpressiveShapeKind.COOKIE_9,
-                                        )
+                                    title = when (rootStatus) {
+                                        RootStatus.GRANTED -> stringResource(R.string.status_root_granted)
+                                        RootStatus.CHECKING -> stringResource(R.string.status_root_checking)
+                                        RootStatus.DENIED -> stringResource(R.string.status_root_denied)
                                     },
-                                    trailingContent = {
-                                        if (rootStatus == RootStatus.GRANTED) {
-                                            Icon(
-                                                Icons.Filled.CheckCircle,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                            )
-                                        } else {
-                                            FilledTonalButton(onClick = { viewModel.refreshDiagnostics() }) {
-                                                Text(stringResource(R.string.action_grant_root))
+                                    summary = when (rootStatus) {
+                                        RootStatus.GRANTED -> stringResource(R.string.setup_step1_ok)
+                                        RootStatus.CHECKING -> stringResource(R.string.status_root_checking_summary)
+                                        RootStatus.DENIED -> stringResource(R.string.setup_step1_fail)
+                                    },
+                                    isBusy = rootStatus == RootStatus.CHECKING,
+                                    badge = when (rootStatus) {
+                                        RootStatus.GRANTED -> {
+                                            {
+                                                SmallBadge(
+                                                    text = stringResource(R.string.status_chip_on),
+                                                    containerColor = colors.primaryContainer,
+                                                    contentColor = colors.onPrimaryContainer,
+                                                    leadingIcon = Icons.Filled.CheckCircle,
+                                                )
                                             }
                                         }
+                                        RootStatus.DENIED -> {
+                                            {
+                                                SmallBadge(
+                                                    text = stringResource(R.string.status_chip_failed),
+                                                    containerColor = colors.errorContainer,
+                                                    contentColor = colors.onErrorContainer,
+                                                    leadingIcon = Icons.Outlined.ErrorOutline,
+                                                )
+                                            }
+                                        }
+                                        RootStatus.CHECKING -> null
                                     },
+                                    actionLabel = if (rootStatus == RootStatus.DENIED) {
+                                        stringResource(R.string.action_grant_root)
+                                    } else {
+                                        null
+                                    },
+                                    onAction = if (rootStatus == RootStatus.DENIED) {
+                                        { viewModel.refreshDiagnostics() }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = { viewModel.refreshDiagnostics() },
                                     modifier = Modifier
                                         .widthIn(max = 720.dp)
                                         .testTag("onboarding_root_row"),
@@ -302,39 +332,63 @@ fun FirstLaunchGuideScreen(
                                 )
                             }
                             item {
-                                SegmentedListItem(
+                                val colors = MaterialTheme.colorScheme
+                                ExpressiveChecklistCard(
                                     index = 0,
                                     count = 1,
-                                    onClick = { openUsageAccessSettings(context) },
-                                    headline = { Text(stringResource(R.string.onboarding_usage_access_title)) },
-                                    supportingContent = {
-                                        Text(
-                                            if (usageAccessGranted) {
-                                                stringResource(R.string.onboarding_usage_access_granted)
+                                    icon = Icons.Outlined.QueryStats,
+                                    shapeKind = ExpressiveShapeKind.COOKIE_4,
+                                    iconContainerColor = if (usageAccessGranted) {
+                                        colors.primaryContainer
+                                    } else {
+                                        colors.surfaceContainerHighest
+                                    },
+                                    iconContentColor = if (usageAccessGranted) {
+                                        colors.onPrimaryContainer
+                                    } else {
+                                        colors.onSurfaceVariant
+                                    },
+                                    title = stringResource(R.string.onboarding_usage_access_title),
+                                    summary = if (usageAccessGranted) {
+                                        stringResource(R.string.onboarding_usage_access_granted)
+                                    } else {
+                                        stringResource(R.string.onboarding_usage_access_needed)
+                                    },
+                                    badge = {
+                                        SmallBadge(
+                                            text = if (usageAccessGranted) {
+                                                stringResource(R.string.status_chip_on)
                                             } else {
-                                                stringResource(R.string.onboarding_usage_access_needed)
-                                            }
+                                                stringResource(R.string.status_chip_unsupported)
+                                            },
+                                            containerColor = if (usageAccessGranted) {
+                                                colors.primaryContainer
+                                            } else {
+                                                colors.surfaceContainerHighest
+                                            },
+                                            contentColor = if (usageAccessGranted) {
+                                                colors.onPrimaryContainer
+                                            } else {
+                                                colors.onSurfaceVariant
+                                            },
+                                            leadingIcon = if (usageAccessGranted) {
+                                                Icons.Filled.CheckCircle
+                                            } else {
+                                                Icons.Outlined.RadioButtonUnchecked
+                                            },
                                         )
                                     },
-                                    leadingContent = {
-                                        ShapedIcon(
-                                            icon = Icons.Outlined.QueryStats,
-                                            shapeKind = ExpressiveShapeKind.COOKIE_4,
-                                        )
+                                    actionLabel = if (!usageAccessGranted) {
+                                        stringResource(R.string.onboarding_usage_access_action)
+                                    } else {
+                                        null
                                     },
-                                    trailingContent = {
-                                        if (usageAccessGranted) {
-                                            Icon(
-                                                Icons.Filled.CheckCircle,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                            )
-                                        } else {
-                                            FilledTonalButton(onClick = { openUsageAccessSettings(context) }) {
-                                                Text(stringResource(R.string.onboarding_usage_access_action))
-                                            }
-                                        }
+                                    onAction = if (!usageAccessGranted) {
+                                        { openUsageAccessSettings(context) }
+                                    } else {
+                                        null
                                     },
+                                    onClick = { openUsageAccessSettings(context) },
                                     modifier = Modifier
                                         .widthIn(max = 720.dp)
                                         .padding(bottom = 8.dp)
@@ -545,14 +599,14 @@ private fun OnboardingHeroCard(
             .padding(bottom = 8.dp),
     ) {
         Column(
-            modifier = Modifier.padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ShapedIcon(
                 icon = icon,
                 shapeKind = shapeKind,
-                size = 52.dp,
-                iconSize = 26.dp,
+                size = 46.dp,
+                iconSize = 24.dp,
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             )
@@ -560,10 +614,12 @@ private fun OnboardingHeroCard(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
                 text = body,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
         }
     }

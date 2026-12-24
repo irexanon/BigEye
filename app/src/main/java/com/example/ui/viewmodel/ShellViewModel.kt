@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BigEyeContainer
+import com.example.R
 import com.example.daemon.DaemonCommand
 import com.example.daemon.DaemonEvent
 import com.example.data.InstalledAppInfo
@@ -67,22 +68,20 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
         EnvSnapshot(prefs, root, daemon, ca, xp)
     }
 
-    val uiState: StateFlow<ShellUiState> = combine(
-        envFlow,
+    private val shellSignalsFlow = combine(
         activeAlertsFlow,
         _activeBreakpoint,
         container.statusBanner,
         container.undoDomainEvent,
         appsRepo.apps,
-    ) { values ->
-        val env = values[0] as EnvSnapshot
-        @Suppress("UNCHECKED_CAST")
-        val alerts = values[1] as List<SecurityAlertEntity>
-        val bp = values[2] as DaemonEvent.BreakpointPaused?
-        val banner = values[3] as String?
-        val undo = values[4] as UndoableDomainUnblock?
-        @Suppress("UNCHECKED_CAST")
-        val apps = values[5] as List<InstalledAppInfo>
+    ) { alerts, bp, banner, undo, apps ->
+        ShellSignals(alerts, bp, banner, undo, apps)
+    }
+
+    val uiState: StateFlow<ShellUiState> = combine(
+        envFlow,
+        shellSignalsFlow,
+    ) { env, signals ->
         val caTrusted = env.ca.isReadyForMitm ||
             (env.xp.isServiceBound && env.xp.caSyncedToLsposed && env.xp.scopedPackages.isNotEmpty())
         ShellUiState(
@@ -91,12 +90,12 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
             daemonState = env.daemon,
             caStatus = env.ca,
             xposedStatus = env.xp,
-            activeAlerts = alerts,
-            activeBreakpoint = bp,
-            statusBanner = banner,
-            undoDomainEvent = undo,
+            activeAlerts = signals.alerts,
+            activeBreakpoint = signals.bp,
+            statusBanner = signals.banner,
+            undoDomainEvent = signals.undo,
             isCaTrusted = caTrusted,
-            installedApps = apps,
+            installedApps = signals.apps,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ShellUiState())
 
@@ -151,7 +150,7 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
         viewModelScope.launch {
             if (rootShell.daemonState.value.running) {
                 rootShell.stopEngine()
-                container.statusBanner.value = "Monitoring stopped"
+                container.postBanner(R.string.banner_monitoring_stopped)
             } else {
                 val prefs = preferencesFlow.value
                 val (certPem, keyPem) = caManager.ensureRootCa()
@@ -162,8 +161,9 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
                 if (needsHttpsCa && prefs.autoInstallCa && !caManager.caStatus.value.isReadyForMitm && !safeLsposedReady) {
                     val caRes = caManager.installToSystemTrustStore(prefs.bootCaScriptEnabled)
                     if (caRes.isFailure) {
-                        container.statusBanner.value =
-                            "Could not install HTTPS certificate (${caRes.exceptionOrNull()?.message ?: "unknown error"}). Started basic monitoring instead."
+                        val reason = caRes.exceptionOrNull()?.message
+                            ?: container.getString(R.string.banner_unknown_error)
+                        container.postBanner(R.string.banner_ca_install_fallback, reason)
                     }
                 }
                 val result = rootShell.startEngine(
@@ -176,13 +176,13 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
                     pcapEnabled = prefs.pcapCaptureEnabled,
                 )
                 result.onSuccess {
-                    container.statusBanner.value = if (needsHttpsCa) {
-                        "Monitoring active with HTTPS inspection"
-                    } else {
-                        "Monitoring active"
-                    }
+                    container.postBanner(
+                        if (needsHttpsCa) R.string.banner_monitoring_active_https
+                        else R.string.banner_monitoring_active
+                    )
                 }.onFailure { err ->
-                    container.statusBanner.value = err.message ?: "Could not start monitoring"
+                    container.statusBanner.value = err.message
+                        ?: container.getString(R.string.banner_monitoring_start_failed)
                 }
             }
         }
@@ -196,8 +196,8 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
             prefsRepo.setBootCaScriptEnabled(false)
             caManager.refreshStatus()
             container.statusBanner.value = res.fold(
-                onSuccess = { "Network reset complete — all BigEye rules and startup scripts were removed." },
-                onFailure = { "Network reset finished with a note: ${it.message}" },
+                onSuccess = { container.getString(R.string.banner_network_reset_done) },
+                onFailure = { container.getString(R.string.banner_network_reset_note, it.message ?: "") },
             )
         }
     }
@@ -207,7 +207,7 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
             dao.upsertDomainRule(rule.copy(id = 0))
             container.syncDaemonIfRunning()
             container.undoDomainEvent.value = null
-            container.statusBanner.value = "Restored block for ${rule.domain}"
+            container.postBanner(R.string.banner_restored_domain_block, rule.domain)
         }
     }
 
@@ -229,11 +229,13 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
                 interceptDnsForAll = prefs.passiveDnsMonitor,
             )
             prefsRepo.setBootDaemonEnabled(enabled && ok)
-            container.statusBanner.value = when {
-                !enabled -> "Auto-start after reboot turned off"
-                ok -> "Auto-start after reboot is ready"
-                else -> "Could not save startup script (root access needed)"
-            }
+            container.postBanner(
+                when {
+                    !enabled -> R.string.banner_boot_off
+                    ok -> R.string.banner_boot_ready
+                    else -> R.string.banner_boot_need_root
+                }
+            )
         }
     }
 
@@ -242,8 +244,8 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
             val res = caManager.installToSystemTrustStore(bootScript)
             prefsRepo.setBootCaScriptEnabled(bootScript)
             container.statusBanner.value = res.fold(
-                onSuccess = { it.lastMessage.ifBlank { "HTTPS certificate installed and ready." } },
-                onFailure = { it.message ?: "Could not install certificate" },
+                onSuccess = { it.lastMessage.ifBlank { container.getString(R.string.banner_ca_installed) } },
+                onFailure = { it.message ?: container.getString(R.string.banner_ca_install_failed) },
             )
         }
     }
@@ -290,5 +292,13 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
         val daemon: DaemonRuntimeState,
         val ca: CaStatus,
         val xp: XposedStatusSnapshot,
+    )
+
+    private data class ShellSignals(
+        val alerts: List<SecurityAlertEntity>,
+        val bp: DaemonEvent.BreakpointPaused?,
+        val banner: String?,
+        val undo: UndoableDomainUnblock?,
+        val apps: List<InstalledAppInfo>,
     )
 }

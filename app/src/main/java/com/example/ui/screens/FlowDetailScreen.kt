@@ -2,9 +2,9 @@ package com.example.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,16 +33,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -63,6 +69,7 @@ import com.example.data.local.TrafficFlowEntity
 import com.example.privacy.PiiDetector
 import com.example.ui.common.AlertContainerShape
 import com.example.ui.common.BigEyeFlexibleTopBar
+import com.example.ui.common.BigEyeLoadingIndicator
 import com.example.ui.common.BigEyeMotion
 import com.example.ui.common.BigEyeSearchBar
 import com.example.ui.common.ConnectedButtonGroup
@@ -98,6 +105,12 @@ private enum class BodyRenderMode {
     HEX,
 }
 
+private sealed interface FlowLoadState {
+    data object Loading : FlowLoadState
+    data object NotFound : FlowLoadState
+    data class Loaded(val flow: TrafficFlowEntity) : FlowLoadState
+}
+
 @Composable
 fun FlowDetailScreen(
     flowId: Long,
@@ -105,15 +118,23 @@ fun FlowDetailScreen(
     onBack: () -> Unit,
 ) {
     val flowState by remember(flowId, viewModel) {
-        viewModel.observeFlow(flowId)
-    }.collectAsStateWithLifecycle(initialValue = null)
+        viewModel.observeFlow(flowId).map { entity ->
+            if (entity == null) FlowLoadState.NotFound else FlowLoadState.Loaded(entity)
+        }
+    }.collectAsStateWithLifecycle(initialValue = FlowLoadState.Loading)
     val replayState by viewModel.replayResult.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    val flow = flowState
-    if (flow == null) {
-        FlowDetailEmptyState(onBack = onBack)
-        return
+    val flow = when (val loaded = flowState) {
+        FlowLoadState.Loading -> {
+            FlowDetailLoadingState(onBack = onBack)
+            return
+        }
+        FlowLoadState.NotFound -> {
+            FlowDetailEmptyState(onBack = onBack)
+            return
+        }
+        is FlowLoadState.Loaded -> loaded.flow
     }
 
     val fullRequestBody by produceState(
@@ -152,6 +173,42 @@ fun FlowDetailScreen(
         onExport = { fmt -> viewModel.exportCaptures(context, fmt, flow) },
         onBack = onBack,
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FlowDetailLoadingState(onBack: () -> Unit) {
+    Scaffold(
+        topBar = {
+            BigEyeFlexibleTopBar(
+                title = { Text(stringResource(R.string.flow_detail_title)) },
+                compact = true,
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("flow_detail_back")) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BigEyeLoadingIndicator()
+                Text(
+                    text = stringResource(R.string.loading_flow_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -198,7 +255,28 @@ fun FlowDetailContent(
     var bodySearch by remember { mutableStateOf("") }
     var showComposer by remember { mutableStateOf(false) }
     var pendingExportFormat by remember { mutableStateOf<ExportFormat?>(null) }
-    var copiedFeedbackCount by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val copiedMsg = stringResource(R.string.flow_copied_curl)
+    var curlCopied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(curlCopied) {
+        if (curlCopied) {
+            delay(2000L)
+            curlCopied = false
+        }
+    }
+
+    val copyCurlAction: () -> Unit = {
+        val curl = buildCurlCommand(flow.copy(requestBody = fullRequestBody))
+        val cm = context.getSystemService(ClipboardManager::class.java)
+        cm?.setPrimaryClip(ClipData.newPlainText("cURL", curl))
+        curlCopied = true
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(copiedMsg)
+        }
+    }
 
     val requestHeaders = remember(flow.requestHeadersJson) { parseHeadersList(flow.requestHeadersJson) }
     val responseHeaders = remember(flow.responseHeadersJson) { parseHeadersList(flow.responseHeadersJson) }
@@ -214,6 +292,7 @@ fun FlowDetailContent(
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             BigEyeFlexibleTopBar(
                 title = { Text(flow.appName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -226,12 +305,7 @@ fun FlowDetailContent(
                 },
                 actions = {
                     IconButton(
-                        onClick = {
-                            val curl = buildCurlCommand(flow.copy(requestBody = fullRequestBody))
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("cURL", curl))
-                            copiedFeedbackCount += 1
-                        },
+                        onClick = copyCurlAction,
                         modifier = Modifier.testTag("flow_copy_curl_button"),
                     ) {
                         Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(R.string.action_copy_curl))
@@ -605,20 +679,16 @@ fun FlowDetailContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     FilledTonalButton(
-                        onClick = {
-                            val curl = buildCurlCommand(flow.copy(requestBody = fullRequestBody))
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("cURL", curl))
-                            copiedFeedbackCount += 1
-                        },
+                        onClick = copyCurlAction,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp)
+                            .testTag("flow_quick_copy_curl_button"),
                     ) {
                         Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            if (copiedFeedbackCount > 0) stringResource(R.string.flow_copied_curl)
+                            if (curlCopied) stringResource(R.string.flow_copied_curl)
                             else stringResource(R.string.action_copy_curl)
                         )
                     }

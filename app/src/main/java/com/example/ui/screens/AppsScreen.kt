@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.prefs.FeatureGuideId
 import com.example.ui.common.AppIconAvatar
+import com.example.ui.common.BigEyeLoadingIndicator
 import com.example.ui.common.BigEyeTopSearchHeader
 import com.example.ui.common.FeatureGuideSheet
 import com.example.ui.common.InlineEmptyMessage
@@ -88,14 +91,20 @@ fun AppsScreen(
             onOpenSettings = onOpenSettings,
             extraActions = {
                 Box {
-                    IconButton(
-                        onClick = { sortMenuOpen = true },
-                        modifier = Modifier.testTag("apps_sort_button"),
+                    androidx.compose.material3.Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Sort,
-                            contentDescription = stringResource(R.string.sort_sent),
-                        )
+                        IconButton(
+                            onClick = { sortMenuOpen = true },
+                            modifier = Modifier.testTag("apps_sort_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Sort,
+                                contentDescription = stringResource(R.string.sort_sent),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                     DropdownMenu(
                         expanded = sortMenuOpen,
@@ -153,7 +162,30 @@ fun AppsScreen(
             }
         }
 
-        if (rows.isEmpty()) {
+        if (state.isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    BigEyeLoadingIndicator()
+                    Text(
+                        text = stringResource(R.string.loading_apps_title),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.loading_apps_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else if (rows.isEmpty()) {
             val (emptyTitle, emptyBody) = when {
                 searchQuery.isNotBlank() ->
                     stringResource(R.string.empty_apps_search_title) to stringResource(R.string.empty_apps_search_body)
@@ -182,38 +214,49 @@ fun AppsScreen(
                 itemsIndexed(rows, key = { _, r -> r.info.uid }) { idx, row ->
                     val isBlocked = row.policy?.blockNetwork == true
                     val isDeep = row.policy?.inspectHttps == true
+                    var rowMenuOpen by remember(row.info.uid) { mutableStateOf(false) }
+                    val blockLabel = if (isBlocked) stringResource(R.string.action_unblock_app)
+                    else stringResource(R.string.action_block_app)
+                    val deepLabel = if (isDeep) stringResource(R.string.action_stop_deep)
+                    else stringResource(R.string.action_deep_capture)
+                    val onToggleBlockAction = {
+                        viewModel.toggleAppNetworkBlock(row.info.uid, row.info.packageName)
+                    }
+                    val onToggleDeepAction = {
+                        if (!isDeep && !state.hasSeenGuide(FeatureGuideId.DEEP_CAPTURE)) {
+                            pendingDeepTarget = row.info.uid to row.info.packageName
+                        } else {
+                            viewModel.toggleAppHttpsInspect(row.info.uid, row.info.packageName)
+                        }
+                    }
 
                     TouchPointMenuBox(
                         onClick = { onOpenAppDetail(row.info.uid) },
+                        accessibilityActions = listOf(
+                            CustomAccessibilityAction(blockLabel) {
+                                onToggleBlockAction()
+                                true
+                            },
+                            CustomAccessibilityAction(deepLabel) {
+                                onToggleDeepAction()
+                                true
+                            },
+                        ),
                         menuContent = { dismiss ->
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (isBlocked) stringResource(R.string.action_unblock_app)
-                                        else stringResource(R.string.action_block_app)
-                                    )
-                                },
+                                text = { Text(blockLabel) },
                                 leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
                                 onClick = {
-                                    viewModel.toggleAppNetworkBlock(row.info.uid, row.info.packageName)
+                                    onToggleBlockAction()
                                     dismiss()
                                 },
                             )
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (isDeep) stringResource(R.string.action_stop_deep)
-                                        else stringResource(R.string.action_deep_capture)
-                                    )
-                                },
+                                text = { Text(deepLabel) },
                                 leadingIcon = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
                                 onClick = {
                                     dismiss()
-                                    if (!isDeep && !state.hasSeenGuide(FeatureGuideId.DEEP_CAPTURE)) {
-                                        pendingDeepTarget = row.info.uid to row.info.packageName
-                                    } else {
-                                        viewModel.toggleAppHttpsInspect(row.info.uid, row.info.packageName)
-                                    }
+                                    onToggleDeepAction()
                                 },
                             )
                         },
@@ -280,18 +323,64 @@ fun AppsScreen(
                                 )
                             },
                             trailingContent = {
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = "↑ ${formatBytes(row.sentBytes)}",
-                                        style = RowStatStyle,
-                                        color = MaterialTheme.colorScheme.tertiary,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = "↓ ${formatBytes(row.recvBytes)}",
-                                        style = RowStatStyle,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    if (row.sentBytes == 0L && row.recvBytes == 0L) {
+                                        Text(
+                                            text = "—",
+                                            style = RowStatStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                        )
+                                    } else {
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = "↑ ${formatBytes(row.sentBytes)}",
+                                                style = RowStatStyle,
+                                                color = MaterialTheme.colorScheme.tertiary,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            Text(
+                                                text = "↓ ${formatBytes(row.recvBytes)}",
+                                                style = RowStatStyle,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                    Box {
+                                        IconButton(
+                                            onClick = { rowMenuOpen = true },
+                                            modifier = Modifier.testTag("apps_item_menu_${row.info.uid}"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.MoreVert,
+                                                contentDescription = stringResource(R.string.cd_more_actions),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = rowMenuOpen,
+                                            onDismissRequest = { rowMenuOpen = false },
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(blockLabel) },
+                                                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
+                                                onClick = {
+                                                    rowMenuOpen = false
+                                                    onToggleBlockAction()
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(deepLabel) },
+                                                leadingIcon = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
+                                                onClick = {
+                                                    rowMenuOpen = false
+                                                    onToggleDeepAction()
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             },
                             modifier = Modifier.testTag("apps_item_${row.info.uid}"),

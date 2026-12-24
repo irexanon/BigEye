@@ -7,6 +7,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.example.BigEyeContainer
+import com.example.R
 import com.example.data.local.AppInspectionPolicyEntity
 import com.example.data.local.ConnectionEventEntity
 import com.example.data.local.DomainRuleEntity
@@ -55,31 +56,29 @@ class LiveViewModel(private val container: BigEyeContainer) : ViewModel() {
         ).flow
     }.cachedIn(viewModelScope)
 
-    val uiState: StateFlow<LiveUiState> = combine(
+    private val feedStateFlow = combine(
         searchQuery,
         selectedChip,
         livePaused,
         frozenConnections,
+    ) { query, chip, paused, frozen ->
+        LiveFeedState(query, chip, paused, frozen)
+    }
+
+    val uiState: StateFlow<LiveUiState> = combine(
+        feedStateFlow,
         dao.observeAllDomainRules(),
         rootShell.daemonState,
-    ) { values ->
-        val query = values[0] as String
-        val chip = values[1] as ConnectionFilterChip
-        val paused = values[2] as Boolean
-        @Suppress("UNCHECKED_CAST")
-        val frozen = values[3] as List<ConnectionEventEntity>
-        @Suppress("UNCHECKED_CAST")
-        val rules = values[4] as List<DomainRuleEntity>
-        val daemon = values[5] as com.example.root.DaemonRuntimeState
+    ) { feed, rules, daemon ->
         val blockedKeys = rules
             .filter { it.blockTraffic }
             .map { "${it.uid}:${it.domain.lowercase()}" }
             .toSet()
         LiveUiState(
-            searchQuery = query,
-            selectedChip = chip,
-            livePaused = paused,
-            frozenConnections = frozen,
+            searchQuery = feed.query,
+            selectedChip = feed.chip,
+            livePaused = feed.paused,
+            frozenConnections = feed.frozen,
             blockedKeys = blockedKeys,
             daemonRunning = daemon.running,
         )
@@ -143,7 +142,7 @@ class LiveViewModel(private val container: BigEyeContainer) : ViewModel() {
             if (existing != null && existing.blockTraffic) {
                 dao.deleteDomainRule(existing.id)
                 container.syncDaemonIfRunning()
-                container.undoDomainEvent.value = UndoableDomainUnblock(existing, "Unblocked $cleanDomain")
+                container.postUndoDomain(existing, R.string.banner_unblocked_domain, cleanDomain)
                 return@launch
             }
             dao.upsertDomainRule(
@@ -157,7 +156,7 @@ class LiveViewModel(private val container: BigEyeContainer) : ViewModel() {
                 )
             )
             container.syncDaemonIfRunning()
-            container.statusBanner.value = "Blocked $cleanDomain via DNS & SNI (without blocking shared CDN IPs)"
+            container.postBanner(R.string.banner_blocked_domain_dns, cleanDomain)
         }
     }
 
@@ -170,11 +169,17 @@ class LiveViewModel(private val container: BigEyeContainer) : ViewModel() {
                     .copy(blockNetwork = nextBlocked, updatedAt = System.currentTimeMillis())
             )
             container.syncDaemonIfRunning()
-            container.statusBanner.value = if (nextBlocked) {
-                "Blocked all network access for $packageName"
-            } else {
-                "Restored network access for $packageName"
-            }
+            container.postBanner(
+                if (nextBlocked) R.string.banner_blocked_app_all else R.string.banner_allowed_app_all,
+                packageName,
+            )
         }
     }
+
+    private data class LiveFeedState(
+        val query: String,
+        val chip: ConnectionFilterChip,
+        val paused: Boolean,
+        val frozen: List<ConnectionEventEntity>,
+    )
 }

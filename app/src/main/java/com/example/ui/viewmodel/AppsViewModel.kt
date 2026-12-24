@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BigEyeContainer
+import com.example.R
 import com.example.data.local.AppInspectionPolicyEntity
 import com.example.data.prefs.FeatureGuideId
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ data class AppsUiState(
     val rows: List<AppRowUi> = emptyList(),
     val isCaTrusted: Boolean = false,
     val seenGuides: Set<String> = emptySet(),
+    val isLoading: Boolean = true,
 ) {
     fun hasSeenGuide(guide: FeatureGuideId): Boolean = guide.name in seenGuides
 }
@@ -47,6 +49,13 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
         AppsFilterPrefs(query, filter, sort, prefs.showSystemApps, prefs.seenGuides)
     }
 
+    private val appsSnapshotFlow = combine(
+        appsRepo.apps,
+        appsRepo.isLoaded,
+    ) { apps, loaded ->
+        apps to loaded
+    }
+
     private val trustReadyFlow = combine(
         caManager.caStatus,
         xposedMonitor.status,
@@ -55,12 +64,12 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
     }
 
     val uiState: StateFlow<AppsUiState> = combine(
-        appsRepo.apps,
+        appsSnapshotFlow,
         dao.observeAllAppStats(),
         dao.observeAllPolicies(),
         filterGroupFlow,
         trustReadyFlow,
-    ) { installedApps, appStats, policies, fp, trustReady ->
+    ) { (installedApps, isLoaded), appStats, policies, fp, trustReady ->
         val statsByUid = appStats.associateBy { it.uid }
         val policyByUid = policies.associateBy { it.uid }
         val q = fp.query.trim()
@@ -108,6 +117,7 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
             rows = rows,
             isCaTrusted = trustReady,
             seenGuides = fp.seenGuides,
+            isLoading = !isLoaded,
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppsUiState())
@@ -137,11 +147,10 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
                     .copy(blockNetwork = nextBlocked, updatedAt = System.currentTimeMillis())
             )
             container.syncDaemonIfRunning()
-            container.statusBanner.value = if (nextBlocked) {
-                "Blocked internet access for $packageName."
-            } else {
-                "Restored internet access for $packageName."
-            }
+            container.postBanner(
+                if (nextBlocked) R.string.banner_blocked_app_all else R.string.banner_allowed_app_all,
+                packageName,
+            )
         }
     }
 
@@ -156,17 +165,13 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
             val xp = xposedMonitor.status.value
             val trustReady = caManager.caStatus.value.isReadyForMitm ||
                 (xp.isServiceBound && xp.caSyncedToLsposed && xp.scopedPackages.isNotEmpty())
-            container.statusBanner.value = if (nextInspect && !trustReady) {
-                if (xp.isServiceBound) {
-                    "Deep Capture is on for $packageName. Select it in LSPosed Manager to trust BigEye's certificate."
-                } else {
-                    "Deep Capture is on for $packageName. Install the HTTPS certificate in Setup to read encrypted requests."
-                }
-            } else if (nextInspect) {
-                "Deep Capture is on for $packageName. Reopen the app to view its HTTPS requests."
-            } else {
-                "Deep Capture turned off for $packageName."
+            val msgRes = when {
+                nextInspect && !trustReady && xp.isServiceBound -> R.string.banner_deep_on_need_lsposed
+                nextInspect && !trustReady -> R.string.banner_deep_on_need_ca
+                nextInspect -> R.string.banner_deep_on_ready
+                else -> R.string.banner_deep_off
             }
+            container.postBanner(msgRes, packageName)
             container.syncDaemonIfRunning()
         }
     }

@@ -56,11 +56,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.prefs.FeatureGuideId
 import com.example.data.prefs.ThemeMode
@@ -70,6 +72,7 @@ import com.example.ui.common.SectionHeader
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
 import com.example.ui.common.SegmentedSwitchRow
+import com.example.ui.theme.MonoCodeStyle
 import com.example.ui.viewmodel.RulesAndSetupUiState
 import com.example.ui.viewmodel.RulesAndSetupViewModel
 
@@ -210,6 +213,7 @@ fun SettingsContent(
                                 onSetPassiveDnsMonitor = onSetPassiveDnsMonitor,
                                 onSetPcapCaptureEnabled = handlePcapToggle,
                                 onSetBootDaemonEnabled = handleBootToggle,
+                                onSetShowSystemApps = onSetShowSystemApps,
                                 onShowPortsDialog = { showPortsDialog = true },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -224,7 +228,6 @@ fun SettingsContent(
                                 prefs = prefs,
                                 onShowThemeDialog = { showThemeDialog = true },
                                 onSetUseDynamicColor = onSetUseDynamicColor,
-                                onSetShowSystemApps = onSetShowSystemApps,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 8.dp),
@@ -272,10 +275,17 @@ fun SettingsContent(
                             SectionHeader(title = stringResource(R.string.section_safety_about))
                         }
                         item(key = "safety_about_group") {
-                            SettingsSafetyAndAboutColumn(
+                            SettingsSafetyColumn(
                                 onShowPanicConfirm = { showPanicConfirm = true },
                                 onShowClearConfirm = { showClearConfirm = true },
                                 onShowDeleteCaConfirm = { showDeleteCaConfirm = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp),
+                            )
+                        }
+                        item(key = "about_card") {
+                            SettingsAboutCard(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -300,6 +310,7 @@ fun SettingsContent(
                             onSetPassiveDnsMonitor = onSetPassiveDnsMonitor,
                             onSetPcapCaptureEnabled = handlePcapToggle,
                             onSetBootDaemonEnabled = handleBootToggle,
+                            onSetShowSystemApps = onSetShowSystemApps,
                             onShowPortsDialog = { showPortsDialog = true },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -319,7 +330,6 @@ fun SettingsContent(
                             prefs = prefs,
                             onShowThemeDialog = { showThemeDialog = true },
                             onSetUseDynamicColor = onSetUseDynamicColor,
-                            onSetShowSystemApps = onSetShowSystemApps,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 720.dp)
@@ -375,10 +385,18 @@ fun SettingsContent(
                         )
                     }
                     item(key = "safety_about_group") {
-                        SettingsSafetyAndAboutColumn(
+                        SettingsSafetyColumn(
                             onShowPanicConfirm = { showPanicConfirm = true },
                             onShowClearConfirm = { showClearConfirm = true },
                             onShowDeleteCaConfirm = { showDeleteCaConfirm = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 720.dp)
+                                .padding(bottom = 14.dp),
+                        )
+                    }
+                    item(key = "about_card") {
+                        SettingsAboutCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 720.dp),
@@ -456,7 +474,7 @@ fun SettingsContent(
                         ) {
                             RadioButton(selected = prefs.retentionDays == days, onClick = null)
                             Text(
-                                stringResource(R.string.setting_retention_days, days),
+                                pluralStringResource(R.plurals.setting_retention_days, days, days),
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                         }
@@ -621,6 +639,7 @@ private fun SettingsMonitoringColumn(
     onSetPassiveDnsMonitor: (Boolean) -> Unit,
     onSetPcapCaptureEnabled: (Boolean) -> Unit,
     onSetBootDaemonEnabled: (Boolean) -> Unit,
+    onSetShowSystemApps: (Boolean) -> Unit,
     onShowPortsDialog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -635,7 +654,7 @@ private fun SettingsMonitoringColumn(
             onCheckedChange = onSetPassiveDnsMonitor,
             leadingContent = { Icon(Icons.Outlined.Dns, contentDescription = null) },
             index = 0,
-            count = 4,
+            count = 5,
             modifier = Modifier.testTag("passive_dns_switch"),
         )
 
@@ -646,7 +665,7 @@ private fun SettingsMonitoringColumn(
             onCheckedChange = onSetPcapCaptureEnabled,
             leadingContent = { Icon(Icons.Outlined.Lan, contentDescription = null) },
             index = 1,
-            count = 4,
+            count = 5,
             modifier = Modifier.testTag("pcap_capture_switch"),
         )
 
@@ -657,17 +676,33 @@ private fun SettingsMonitoringColumn(
             onCheckedChange = onSetBootDaemonEnabled,
             leadingContent = { Icon(Icons.Outlined.Shield, contentDescription = null) },
             index = 2,
-            count = 4,
+            count = 5,
             modifier = Modifier.testTag("boot_firewall_switch"),
         )
 
-        SegmentedListItem(
+        SegmentedSwitchRow(
+            title = stringResource(R.string.setting_show_system_apps),
+            summary = stringResource(R.string.setting_show_system_apps_summary),
+            checked = prefs.showSystemApps,
+            onCheckedChange = onSetShowSystemApps,
+            leadingContent = { Icon(Icons.Outlined.VisibilityOff, contentDescription = null) },
             index = 3,
-            count = 4,
+            count = 5,
+            modifier = Modifier.testTag("show_system_apps_switch"),
+        )
+
+        SegmentedListItem(
+            index = 4,
+            count = 5,
             onClick = onShowPortsDialog,
             headline = { Text(stringResource(R.string.section_network_ports)) },
             leadingContent = { Icon(Icons.Outlined.Lan, contentDescription = null) },
-            supportingContent = { Text(stringResource(R.string.settings_ports_summary, prefs.proxyPort, prefs.dnsPort)) },
+            supportingContent = {
+                Text(
+                    text = stringResource(R.string.settings_ports_summary, prefs.proxyPort, prefs.dnsPort),
+                    style = MonoCodeStyle,
+                )
+            },
             modifier = Modifier.testTag("settings_ports_row"),
         )
     }
@@ -678,7 +713,6 @@ private fun SettingsDisplayColumn(
     prefs: com.example.data.prefs.UserPreferences,
     onShowThemeDialog: () -> Unit,
     onSetUseDynamicColor: (Boolean) -> Unit,
-    onSetShowSystemApps: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -687,7 +721,7 @@ private fun SettingsDisplayColumn(
     ) {
         SegmentedListItem(
             index = 0,
-            count = 3,
+            count = 2,
             onClick = onShowThemeDialog,
             headline = { Text(stringResource(R.string.setting_theme)) },
             leadingContent = { Icon(Icons.Outlined.Brightness6, contentDescription = null) },
@@ -710,19 +744,8 @@ private fun SettingsDisplayColumn(
             onCheckedChange = onSetUseDynamicColor,
             leadingContent = { Icon(Icons.Outlined.Palette, contentDescription = null) },
             index = 1,
-            count = 3,
+            count = 2,
             modifier = Modifier.testTag("dynamic_color_switch"),
-        )
-
-        SegmentedSwitchRow(
-            title = stringResource(R.string.setting_show_system_apps),
-            summary = stringResource(R.string.setting_show_system_apps_summary),
-            checked = prefs.showSystemApps,
-            onCheckedChange = onSetShowSystemApps,
-            leadingContent = { Icon(Icons.Outlined.VisibilityOff, contentDescription = null) },
-            index = 2,
-            count = 3,
-            modifier = Modifier.testTag("show_system_apps_switch"),
         )
     }
 }
@@ -779,7 +802,7 @@ private fun SettingsCertificatesAndRulesColumn(
             onClick = onOpenRules,
             headline = { Text(stringResource(R.string.shortcut_rules_title)) },
             leadingContent = { Icon(Icons.Outlined.Tune, contentDescription = null) },
-            supportingContent = { Text(stringResource(R.string.section_domain_blocks)) },
+            supportingContent = { Text(stringResource(R.string.settings_rules_summary)) },
             modifier = Modifier.testTag("settings_open_rules_row"),
         )
     }
@@ -805,7 +828,7 @@ private fun SettingsDataAndGuidesColumn(
             headline = { Text(stringResource(R.string.setting_retention)) },
             leadingContent = { Icon(Icons.Outlined.History, contentDescription = null) },
             supportingContent = {
-                Text(stringResource(R.string.setting_retention_days, retentionDays))
+                Text(pluralStringResource(R.plurals.setting_retention_days, retentionDays, retentionDays))
             },
             modifier = Modifier.testTag("settings_retention_row"),
         )
@@ -843,7 +866,7 @@ private fun SettingsDataAndGuidesColumn(
 }
 
 @Composable
-private fun SettingsSafetyAndAboutColumn(
+private fun SettingsSafetyColumn(
     onShowPanicConfirm: () -> Unit,
     onShowClearConfirm: () -> Unit,
     onShowDeleteCaConfirm: () -> Unit,
@@ -855,7 +878,7 @@ private fun SettingsSafetyAndAboutColumn(
     ) {
         SegmentedListItem(
             index = 0,
-            count = 4,
+            count = 3,
             onClick = onShowPanicConfirm,
             headline = { Text(stringResource(R.string.panic_title)) },
             leadingContent = {
@@ -866,14 +889,14 @@ private fun SettingsSafetyAndAboutColumn(
                 )
             },
             supportingContent = {
-                Text("${stringResource(R.string.panic_summary)} ${stringResource(R.string.uninstall_cleanup_body)}")
+                Text(stringResource(R.string.panic_summary))
             },
             modifier = Modifier.testTag("settings_panic_restore_row"),
         )
 
         SegmentedListItem(
             index = 1,
-            count = 4,
+            count = 3,
             onClick = onShowClearConfirm,
             headline = { Text(stringResource(R.string.setting_clear_db)) },
             leadingContent = {
@@ -889,7 +912,7 @@ private fun SettingsSafetyAndAboutColumn(
 
         SegmentedListItem(
             index = 2,
-            count = 4,
+            count = 3,
             onClick = onShowDeleteCaConfirm,
             headline = { Text(stringResource(R.string.ca_delete_key)) },
             leadingContent = {
@@ -902,13 +925,28 @@ private fun SettingsSafetyAndAboutColumn(
             supportingContent = { Text(stringResource(R.string.ca_delete_key_summary)) },
             modifier = Modifier.testTag("settings_delete_ca_button"),
         )
-
-        SegmentedListItem(
-            index = 3,
-            count = 4,
-            headline = { Text(stringResource(R.string.about_title)) },
-            leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
-            supportingContent = { Text(stringResource(R.string.about_summary)) },
-        )
     }
+}
+
+@Composable
+private fun SettingsAboutCard(
+    modifier: Modifier = Modifier,
+) {
+    SegmentedListItem(
+        index = 0,
+        count = 1,
+        headline = { Text(stringResource(R.string.about_title)) },
+        leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.about_version, BuildConfig.VERSION_NAME),
+                    style = MonoCodeStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(text = stringResource(R.string.about_summary))
+            }
+        },
+        modifier = modifier.testTag("settings_about_card"),
+    )
 }

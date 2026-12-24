@@ -61,12 +61,21 @@ fun BigEyeTheme(
         onPrimary = animateColorAsState(targetScheme.onPrimary, spec, label = "themeOnPrimary").value,
         primaryContainer = animateColorAsState(targetScheme.primaryContainer, spec, label = "themePrimaryContainer").value,
         onPrimaryContainer = animateColorAsState(targetScheme.onPrimaryContainer, spec, label = "themeOnPrimaryContainer").value,
+        secondary = animateColorAsState(targetScheme.secondary, spec, label = "themeSecondary").value,
+        onSecondary = animateColorAsState(targetScheme.onSecondary, spec, label = "themeOnSecondary").value,
         secondaryContainer = animateColorAsState(targetScheme.secondaryContainer, spec, label = "themeSecondaryContainer").value,
+        onSecondaryContainer = animateColorAsState(targetScheme.onSecondaryContainer, spec, label = "themeOnSecondaryContainer").value,
+        tertiary = animateColorAsState(targetScheme.tertiary, spec, label = "themeTertiary").value,
+        onTertiary = animateColorAsState(targetScheme.onTertiary, spec, label = "themeOnTertiary").value,
         tertiaryContainer = animateColorAsState(targetScheme.tertiaryContainer, spec, label = "themeTertiaryContainer").value,
+        onTertiaryContainer = animateColorAsState(targetScheme.onTertiaryContainer, spec, label = "themeOnTertiaryContainer").value,
         background = animateColorAsState(targetScheme.background, spec, label = "themeBg").value,
         onBackground = animateColorAsState(targetScheme.onBackground, spec, label = "themeOnBg").value,
         surface = animateColorAsState(targetScheme.surface, spec, label = "themeSurface").value,
         onSurface = animateColorAsState(targetScheme.onSurface, spec, label = "themeOnSurface").value,
+        onSurfaceVariant = animateColorAsState(targetScheme.onSurfaceVariant, spec, label = "themeOnSurfaceVariant").value,
+        outline = animateColorAsState(targetScheme.outline, spec, label = "themeOutline").value,
+        outlineVariant = animateColorAsState(targetScheme.outlineVariant, spec, label = "themeOutlineVariant").value,
         surfaceContainerLowest = animateColorAsState(targetScheme.surfaceContainerLowest, spec, label = "themeLowest").value,
         surfaceContainerLow = animateColorAsState(targetScheme.surfaceContainerLow, spec, label = "themeLow").value,
         surfaceContainer = animateColorAsState(targetScheme.surfaceContainer, spec, label = "themeContainer").value,
@@ -142,30 +151,41 @@ fun BigEyeSeededTheme(
     }
     val targetPrimary = remember(hsl, isDark) {
         val adj = hsl.copyOf()
-        adj[1] = adj[1].coerceIn(0.45f, 0.78f)
-        adj[2] = if (isDark) 0.72f else 0.36f
+        adj[1] = adj[1].coerceIn(0.38f, 0.72f)
+        adj[2] = if (isDark) 0.74f else 0.34f
         Color(ColorUtils.HSLToColor(adj))
     }
     val targetOnPrimary = remember(targetPrimary) {
-        if (targetPrimary.luminance() > 0.45f) Color(0xFF002117) else Color.White
+        val darkInk = Color(ColorUtils.blendARGB(targetPrimary.toArgb(), android.graphics.Color.BLACK, 0.86f))
+        val lightInk = Color.White
+        val contrastDark = ColorUtils.calculateContrast(darkInk.toArgb(), targetPrimary.toArgb())
+        val contrastLight = ColorUtils.calculateContrast(lightInk.toArgb(), targetPrimary.toArgb())
+        if (contrastDark >= contrastLight) darkInk else lightInk
     }
     val targetPrimaryContainer = remember(hsl, isDark) {
         val adj = hsl.copyOf()
-        adj[1] = adj[1].coerceIn(0.35f, 0.65f)
-        adj[2] = if (isDark) 0.24f else 0.88f
+        adj[1] = adj[1].coerceIn(0.30f, 0.58f)
+        adj[2] = if (isDark) 0.22f else 0.88f
         Color(ColorUtils.HSLToColor(adj))
     }
-    val targetOnPrimaryContainer = remember(hsl, isDark) {
+    val targetOnPrimaryContainer = remember(targetPrimaryContainer, hsl, isDark) {
         val adj = hsl.copyOf()
-        adj[1] = adj[1].coerceIn(0.40f, 0.75f)
+        adj[1] = adj[1].coerceIn(0.35f, 0.70f)
         adj[2] = if (isDark) 0.90f else 0.14f
-        Color(ColorUtils.HSLToColor(adj))
+        val candidate = Color(ColorUtils.HSLToColor(adj))
+        if (ColorUtils.calculateContrast(candidate.toArgb(), targetPrimaryContainer.toArgb()) >= 4.5) {
+            candidate
+        } else if (isDark) {
+            Color.White
+        } else {
+            Color(ColorUtils.blendARGB(targetPrimaryContainer.toArgb(), android.graphics.Color.BLACK, 0.88f))
+        }
     }
     val targetSecondary = remember(hsl, isDark) {
         val adj = hsl.copyOf()
         adj[0] = (adj[0] + 32f) % 360f
-        adj[1] = adj[1].coerceIn(0.32f, 0.62f)
-        adj[2] = if (isDark) 0.70f else 0.40f
+        adj[1] = adj[1].coerceIn(0.28f, 0.58f)
+        adj[2] = if (isDark) 0.70f else 0.38f
         Color(ColorUtils.HSLToColor(adj))
     }
 
