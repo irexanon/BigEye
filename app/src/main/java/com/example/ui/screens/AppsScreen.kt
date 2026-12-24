@@ -43,8 +43,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.prefs.FeatureGuideId
 import com.example.ui.common.AppIconAvatar
 import com.example.ui.common.BigEyeTopSearchHeader
+import com.example.ui.common.FeatureGuideSheet
 import com.example.ui.common.InlineEmptyMessage
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
@@ -64,6 +66,7 @@ fun AppsScreen(
     viewModel: AppsViewModel,
     onOpenAppDetail: (Int) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSetup: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
@@ -74,6 +77,7 @@ fun AppsScreen(
     val rows = state.rows
 
     var sortMenuOpen by remember { mutableStateOf(false) }
+    var pendingDeepTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         BigEyeTopSearchHeader(
@@ -150,9 +154,21 @@ fun AppsScreen(
         }
 
         if (rows.isEmpty()) {
+            val (emptyTitle, emptyBody) = when {
+                searchQuery.isNotBlank() ->
+                    stringResource(R.string.empty_apps_search_title) to stringResource(R.string.empty_apps_search_body)
+                filterMode == AppFilterMode.ACTIVE ->
+                    stringResource(R.string.empty_apps_active_title) to stringResource(R.string.empty_apps_active_body)
+                filterMode == AppFilterMode.INSPECTED ->
+                    stringResource(R.string.empty_apps_inspected_title) to stringResource(R.string.empty_apps_inspected_body)
+                filterMode == AppFilterMode.BLOCKED ->
+                    stringResource(R.string.empty_apps_blocked_title) to stringResource(R.string.empty_apps_blocked_body)
+                else ->
+                    stringResource(R.string.apps_title) to stringResource(R.string.apps_select_detail_body)
+            }
             InlineEmptyMessage(
-                title = stringResource(R.string.apps_title),
-                body = stringResource(R.string.apps_select_detail_body),
+                title = emptyTitle,
+                body = emptyBody,
                 icon = Icons.Outlined.Apps,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
@@ -192,8 +208,12 @@ fun AppsScreen(
                                 },
                                 leadingIcon = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
                                 onClick = {
-                                    viewModel.toggleAppHttpsInspect(row.info.uid, row.info.packageName)
                                     dismiss()
+                                    if (!isDeep && !state.hasSeenGuide(FeatureGuideId.DEEP_CAPTURE)) {
+                                        pendingDeepTarget = row.info.uid to row.info.packageName
+                                    } else {
+                                        viewModel.toggleAppHttpsInspect(row.info.uid, row.info.packageName)
+                                    }
                                 },
                             )
                         },
@@ -280,5 +300,31 @@ fun AppsScreen(
                 }
             }
         }
+    }
+
+    pendingDeepTarget?.let { (targetUid, targetPkg) ->
+        FeatureGuideSheet(
+            guideId = FeatureGuideId.DEEP_CAPTURE,
+            statusNote = if (state.isCaTrusted) {
+                stringResource(R.string.guide_deep_ca_ready_note)
+            } else {
+                stringResource(R.string.guide_deep_ca_missing_note)
+            },
+            isWarningNote = !state.isCaTrusted,
+            secondaryActionLabel = if (!state.isCaTrusted) stringResource(R.string.guide_open_setup_now) else null,
+            onSecondaryAction = if (!state.isCaTrusted) {
+                {
+                    pendingDeepTarget = null
+                    viewModel.markGuideSeen(FeatureGuideId.DEEP_CAPTURE)
+                    onOpenSetup()
+                }
+            } else null,
+            onConfirm = {
+                pendingDeepTarget = null
+                viewModel.markGuideSeen(FeatureGuideId.DEEP_CAPTURE)
+                viewModel.toggleAppHttpsInspect(targetUid, targetPkg)
+            },
+            onDismiss = { pendingDeepTarget = null },
+        )
     }
 }

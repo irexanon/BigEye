@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BigEyeContainer
 import com.example.data.local.AppInspectionPolicyEntity
+import com.example.data.prefs.FeatureGuideId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -19,7 +20,11 @@ data class AppsUiState(
     val sortMode: AppSortMode = AppSortMode.SENT_BYTES,
     val showSystemApps: Boolean = false,
     val rows: List<AppRowUi> = emptyList(),
-)
+    val isCaTrusted: Boolean = false,
+    val seenGuides: Set<String> = emptySet(),
+) {
+    fun hasSeenGuide(guide: FeatureGuideId): Boolean = guide.name in seenGuides
+}
 
 class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
 
@@ -39,7 +44,14 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
         sortMode,
         prefsRepo.preferencesFlow,
     ) { query, filter, sort, prefs ->
-        AppsFilterPrefs(query, filter, sort, prefs.showSystemApps)
+        AppsFilterPrefs(query, filter, sort, prefs.showSystemApps, prefs.seenGuides)
+    }
+
+    private val trustReadyFlow = combine(
+        caManager.caStatus,
+        xposedMonitor.status,
+    ) { ca, xp ->
+        ca.isReadyForMitm || (xp.isServiceBound && xp.caSyncedToLsposed && xp.scopedPackages.isNotEmpty())
     }
 
     val uiState: StateFlow<AppsUiState> = combine(
@@ -47,7 +59,8 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
         dao.observeAllAppStats(),
         dao.observeAllPolicies(),
         filterGroupFlow,
-    ) { installedApps, appStats, policies, fp ->
+        trustReadyFlow,
+    ) { installedApps, appStats, policies, fp, trustReady ->
         val statsByUid = appStats.associateBy { it.uid }
         val policyByUid = policies.associateBy { it.uid }
         val q = fp.query.trim()
@@ -93,6 +106,8 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
             sortMode = fp.sort,
             showSystemApps = fp.showSystemApps,
             rows = rows,
+            isCaTrusted = trustReady,
+            seenGuides = fp.seenGuides,
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppsUiState())
@@ -109,6 +124,10 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
         sortMode.value = mode
     }
 
+    fun markGuideSeen(guide: FeatureGuideId) {
+        viewModelScope.launch { prefsRepo.markGuideSeen(guide) }
+    }
+
     fun toggleAppNetworkBlock(uid: Int, packageName: String) {
         viewModelScope.launch {
             val current = dao.getPolicyForUid(uid)
@@ -119,9 +138,9 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
             )
             container.syncDaemonIfRunning()
             container.statusBanner.value = if (nextBlocked) {
-                "Blocked all network access for $packageName"
+                "Blocked internet access for $packageName."
             } else {
-                "Restored network access for $packageName"
+                "Restored internet access for $packageName."
             }
         }
     }
@@ -139,14 +158,14 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
                 (xp.isServiceBound && xp.caSyncedToLsposed && xp.scopedPackages.isNotEmpty())
             container.statusBanner.value = if (nextInspect && !trustReady) {
                 if (xp.isServiceBound) {
-                    "Deep capture enabled for $packageName. Add it in LSPosed Manager for in-memory CA trust."
+                    "Deep Capture is on for $packageName. Select it in LSPosed Manager to trust BigEye's certificate."
                 } else {
-                    "Deep capture enabled for $packageName. Enable BigEye in LSPosed or mount System CA in Setup."
+                    "Deep Capture is on for $packageName. Install the HTTPS certificate in Setup to read encrypted requests."
                 }
             } else if (nextInspect) {
-                "Deep capture enabled for $packageName (QUIC dropped to inspect HTTPS)"
+                "Deep Capture is on for $packageName. Reopen the app to view its HTTPS requests."
             } else {
-                "Deep capture disabled for $packageName"
+                "Deep Capture turned off for $packageName."
             }
             container.syncDaemonIfRunning()
         }
@@ -157,5 +176,6 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
         val filter: AppFilterMode,
         val sort: AppSortMode,
         val showSystemApps: Boolean,
+        val seenGuides: Set<String>,
     )
 }

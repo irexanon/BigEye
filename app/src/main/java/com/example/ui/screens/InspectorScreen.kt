@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +89,7 @@ fun InspectorScreen(
     onOpenFlow: (Long) -> Unit,
     onOpenAppDetail: (Int) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenRules: () -> Unit = {},
     onOpenFullDiagnostics: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -218,36 +220,6 @@ fun InspectorScreen(
                     verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (inspectedApps.isNotEmpty() || prefs.globalCaptureAll) {
-                        item(key = "quic_disclosure") {
-                            Surface(
-                                shape = AlertContainerShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 720.dp)
-                                    .padding(bottom = 8.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Info,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.inspector_quic_notice),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     val isEmpty = lazyFlows.itemCount == 0 && lazyFlows.loadState.refresh !is LoadState.Loading
                     if (isEmpty) {
                         item(key = "empty_flows") {
@@ -439,13 +411,28 @@ fun InspectorScreen(
                     }
 
                     item(key = "rewrite_rules_header") {
-                        SectionHeader(
-                            title = stringResource(R.string.section_rewrite_rules),
-                            trailing = "${rules.size}",
+                        Row(
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .widthIn(max = 720.dp)
                                 .padding(top = 8.dp),
-                        )
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SectionHeader(
+                                title = stringResource(R.string.section_rewrite_rules),
+                                trailing = "${rules.size}",
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = onOpenRules,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("inspector_manage_rules_button"),
+                            ) {
+                                Text(stringResource(R.string.inspector_manage_rules))
+                            }
+                        }
                     }
 
                     if (rules.isEmpty()) {
@@ -454,6 +441,8 @@ fun InspectorScreen(
                                 title = stringResource(R.string.rules_title),
                                 body = stringResource(R.string.empty_rules),
                                 icon = Icons.Outlined.Tune,
+                                actionLabel = stringResource(R.string.action_new_rule),
+                                onAction = onOpenRules,
                                 modifier = Modifier.widthIn(max = 720.dp),
                             )
                         }

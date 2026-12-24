@@ -427,6 +427,8 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("overview_hero_total").assertIsDisplayed()
+        composeRule.onNodeWithTag("overview_rules_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("overview_setup_shortcut").assertDoesNotExist()
         composeRule.onNodeWithTag("overview_toggle_capture_button").assertIsDisplayed()
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("overview_app_10123"))
         composeRule.onNodeWithTag("overview_app_10123").assertIsDisplayed()
@@ -553,8 +555,11 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `RulesAndSetupContent exposes on-demand quick guide button`() {
-        val state = RulesAndSetupUiState(prefs = UserPreferences())
+    fun `RulesAndSetupContent exposes on-demand quick guide button and hides setup card when root is granted`() {
+        val state = RulesAndSetupUiState(
+            rootStatus = RootStatus.GRANTED,
+            prefs = UserPreferences(),
+        )
         composeRule.setContent {
             BigEyeTheme(themeMode = ThemeMode.DARK, useDynamicColor = false) {
                 RulesAndSetupContent(
@@ -572,6 +577,7 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("rules_help_button").assertIsDisplayed()
         composeRule.onNodeWithTag("fab_add_rule").assertIsDisplayed()
+        composeRule.onNodeWithTag("rules_open_setup_row").assertDoesNotExist()
     }
 
     @Test

@@ -204,17 +204,27 @@ fun SettingsContent(
                         contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
                         verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     ) {
-                        item(key = "env_header") {
-                            SectionHeader(title = stringResource(R.string.section_environment_settings))
+                        item(key = "setup_safety_header") {
+                            SectionHeader(title = stringResource(R.string.section_setup_and_safety))
                         }
-                        item(key = "env_group") {
-                            SettingsEnvironmentColumn(
-                                prefs = prefs,
+                        item(key = "setup_safety_group") {
+                            SettingsSetupSafetyColumn(
                                 caStatus = caStatus,
                                 xposedStatus = xposedStatus,
                                 onOpenSetup = onOpenSetup,
                                 onOpenRules = onOpenRules,
                                 onShowPanicConfirm = { showPanicConfirm = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                            )
+                        }
+                        item(key = "env_header") {
+                            SectionHeader(title = stringResource(R.string.section_environment_settings))
+                        }
+                        item(key = "env_group") {
+                            SettingsMonitoringColumn(
+                                prefs = prefs,
                                 onSetPassiveDnsMonitor = onSetPassiveDnsMonitor,
                                 onSetPcapCaptureEnabled = handlePcapToggle,
                                 onSetBootDaemonEnabled = handleBootToggle,
@@ -275,6 +285,27 @@ fun SettingsContent(
                     verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    item(key = "setup_safety_header") {
+                        SectionHeader(
+                            title = stringResource(R.string.section_setup_and_safety),
+                            modifier = Modifier.widthIn(max = 720.dp),
+                        )
+                    }
+
+                    item(key = "setup_safety_group") {
+                        SettingsSetupSafetyColumn(
+                            caStatus = caStatus,
+                            xposedStatus = xposedStatus,
+                            onOpenSetup = onOpenSetup,
+                            onOpenRules = onOpenRules,
+                            onShowPanicConfirm = { showPanicConfirm = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 720.dp)
+                                .padding(bottom = 8.dp),
+                        )
+                    }
+
                     item(key = "env_header") {
                         SectionHeader(
                             title = stringResource(R.string.section_environment_settings),
@@ -283,13 +314,8 @@ fun SettingsContent(
                     }
 
                     item(key = "env_group") {
-                        SettingsEnvironmentColumn(
+                        SettingsMonitoringColumn(
                             prefs = prefs,
-                            caStatus = caStatus,
-                            xposedStatus = xposedStatus,
-                            onOpenSetup = onOpenSetup,
-                            onOpenRules = onOpenRules,
-                            onShowPanicConfirm = { showPanicConfirm = true },
                             onSetPassiveDnsMonitor = onSetPassiveDnsMonitor,
                             onSetPcapCaptureEnabled = handlePcapToggle,
                             onSetBootDaemonEnabled = handleBootToggle,
@@ -584,18 +610,12 @@ fun SettingsContent(
 }
 
 @Composable
-private fun SettingsEnvironmentColumn(
-    prefs: com.example.data.prefs.UserPreferences,
+private fun SettingsSetupSafetyColumn(
     caStatus: com.example.root.CaStatus,
     xposedStatus: com.example.xposed.XposedStatusSnapshot,
     onOpenSetup: () -> Unit,
     onOpenRules: () -> Unit,
     onShowPanicConfirm: () -> Unit,
-    onSetPassiveDnsMonitor: (Boolean) -> Unit,
-    onSetPcapCaptureEnabled: (Boolean) -> Unit,
-    onSetBootDaemonEnabled: (Boolean) -> Unit,
-    onSetAutoInstallCa: (Boolean) -> Unit,
-    onShowPortsDialog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -604,7 +624,7 @@ private fun SettingsEnvironmentColumn(
     ) {
         SegmentedListItem(
             index = 0,
-            count = 8,
+            count = 3,
             onClick = onOpenSetup,
             headline = { Text(stringResource(R.string.setup_title)) },
             leadingContent = { Icon(Icons.Outlined.Security, contentDescription = null) },
@@ -625,7 +645,7 @@ private fun SettingsEnvironmentColumn(
 
         SegmentedListItem(
             index = 1,
-            count = 8,
+            count = 3,
             onClick = onOpenRules,
             headline = { Text(stringResource(R.string.shortcut_rules_title)) },
             leadingContent = { Icon(Icons.Outlined.Tune, contentDescription = null) },
@@ -635,7 +655,7 @@ private fun SettingsEnvironmentColumn(
 
         SegmentedListItem(
             index = 2,
-            count = 8,
+            count = 3,
             onClick = onShowPanicConfirm,
             headline = { Text(stringResource(R.string.panic_title)) },
             leadingContent = {
@@ -648,15 +668,31 @@ private fun SettingsEnvironmentColumn(
             supportingContent = { Text(stringResource(R.string.panic_summary)) },
             modifier = Modifier.testTag("settings_panic_restore_row"),
         )
+    }
+}
 
+@Composable
+private fun SettingsMonitoringColumn(
+    prefs: com.example.data.prefs.UserPreferences,
+    onSetPassiveDnsMonitor: (Boolean) -> Unit,
+    onSetPcapCaptureEnabled: (Boolean) -> Unit,
+    onSetBootDaemonEnabled: (Boolean) -> Unit,
+    onSetAutoInstallCa: (Boolean) -> Unit,
+    onShowPortsDialog: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(SegmentedGap),
+    ) {
         SegmentedSwitchRow(
             title = stringResource(R.string.setting_passive_dns),
             summary = stringResource(R.string.setting_passive_dns_summary),
             checked = prefs.passiveDnsMonitor,
             onCheckedChange = onSetPassiveDnsMonitor,
             leadingContent = { Icon(Icons.Outlined.Dns, contentDescription = null) },
-            index = 3,
-            count = 8,
+            index = 0,
+            count = 5,
             modifier = Modifier.testTag("passive_dns_switch"),
         )
 
@@ -666,8 +702,8 @@ private fun SettingsEnvironmentColumn(
             checked = prefs.pcapCaptureEnabled,
             onCheckedChange = onSetPcapCaptureEnabled,
             leadingContent = { Icon(Icons.Outlined.Lan, contentDescription = null) },
-            index = 4,
-            count = 8,
+            index = 1,
+            count = 5,
             modifier = Modifier.testTag("pcap_capture_switch"),
         )
 
@@ -677,8 +713,8 @@ private fun SettingsEnvironmentColumn(
             checked = prefs.bootDaemonEnabled,
             onCheckedChange = onSetBootDaemonEnabled,
             leadingContent = { Icon(Icons.Outlined.Shield, contentDescription = null) },
-            index = 5,
-            count = 8,
+            index = 2,
+            count = 5,
             modifier = Modifier.testTag("boot_firewall_switch"),
         )
 
@@ -688,14 +724,14 @@ private fun SettingsEnvironmentColumn(
             checked = prefs.autoInstallCa,
             onCheckedChange = onSetAutoInstallCa,
             leadingContent = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null) },
-            index = 6,
-            count = 8,
+            index = 3,
+            count = 5,
             modifier = Modifier.testTag("auto_ca_switch"),
         )
 
         SegmentedListItem(
-            index = 7,
-            count = 8,
+            index = 4,
+            count = 5,
             onClick = onShowPortsDialog,
             headline = { Text(stringResource(R.string.section_network_ports)) },
             leadingContent = { Icon(Icons.Outlined.Lan, contentDescription = null) },

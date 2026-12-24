@@ -204,8 +204,7 @@ fun BigEyeAppShell(
         currentDest.hasRoute<InspectorRoute>()
 
     val needsAttention = shellState.rootStatus == RootStatus.DENIED ||
-        shellState.activeAlerts.isNotEmpty() ||
-        (shellState.rootStatus == RootStatus.GRANTED && !shellState.daemonState.running)
+        shellState.activeAlerts.isNotEmpty()
 
     fun navigateTopLevel(destRoute: Any) {
         navController.navigate(destRoute) {
@@ -321,6 +320,7 @@ fun BigEyeAppShell(
                                                 viewModel = appsViewModel,
                                                 onOpenAppDetail = { uid -> selectedPaneAppUid = uid },
                                                 onOpenSettings = { navController.navigate(SettingsRoute) },
+                                                onOpenSetup = { navController.navigate(SetupRoute) },
                                             )
                                         }
                                         VerticalDivider(modifier = Modifier.width(1.dp).fillMaxHeight())
@@ -347,6 +347,7 @@ fun BigEyeAppShell(
                                         viewModel = appsViewModel,
                                         onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
                                         onOpenSettings = { navController.navigate(SettingsRoute) },
+                                        onOpenSetup = { navController.navigate(SetupRoute) },
                                         sharedTransitionScope = sharedScope,
                                         animatedVisibilityScope = this@composable,
                                     )
@@ -421,6 +422,7 @@ fun BigEyeAppShell(
                                                 onOpenFlow = { flowId -> selectedPaneFlowId = flowId },
                                                 onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
                                                 onOpenSettings = { navController.navigate(SettingsRoute) },
+                                                onOpenRules = { navController.navigate(RulesRoute) },
                                                 onOpenFullDiagnostics = { navController.navigate(SetupRoute) },
                                             )
                                         }
@@ -448,6 +450,7 @@ fun BigEyeAppShell(
                                         onOpenFlow = { flowId -> navController.navigate(FlowDetailRoute(flowId)) },
                                         onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
                                         onOpenSettings = { navController.navigate(SettingsRoute) },
+                                        onOpenRules = { navController.navigate(RulesRoute) },
                                         onOpenFullDiagnostics = { navController.navigate(SetupRoute) },
                                     )
                                 }

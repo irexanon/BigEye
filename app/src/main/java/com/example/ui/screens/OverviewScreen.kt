@@ -205,6 +205,8 @@ fun OverviewContent(
         else -> stringResource(R.string.status_not_capturing)
     }
 
+    val hasAnyTraffic = displayTotal > 0L || buckets.any { it.sentBytes + it.receivedBytes > 0L || it.blockedCount > 0 }
+
     Column(modifier = Modifier.fillMaxSize()) {
         BigEyeTopSearchHeader(
             query = searchQuery,
@@ -213,6 +215,17 @@ fun OverviewContent(
             testTag = "overview_search_bar",
             onOpenSettings = onOpenSettings,
             settingsBadge = rootStatus == RootStatus.DENIED,
+            extraActions = {
+                IconButton(
+                    onClick = onOpenRules,
+                    modifier = Modifier.testTag("overview_rules_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = stringResource(R.string.shortcut_rules_title),
+                    )
+                }
+            },
         )
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -267,14 +280,16 @@ fun OverviewContent(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        item(key = "activity_chart") {
-                            OverviewChartCard(
-                                chartBuckets = chartBuckets,
-                                selectedBucketIdx = selectedBucketIdx,
-                                selectedBucket = selectedBucket,
-                                onSelectIndex = { selectedBucketIdx = it },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                        if (hasAnyTraffic) {
+                            item(key = "activity_chart") {
+                                OverviewChartCard(
+                                    chartBuckets = chartBuckets,
+                                    selectedBucketIdx = selectedBucketIdx,
+                                    selectedBucket = selectedBucket,
+                                    onSelectIndex = { selectedBucketIdx = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
 
@@ -334,7 +349,6 @@ fun OverviewContent(
                                     rootStatus = rootStatus,
                                     running = daemonState.running,
                                     onOpenSetup = onOpenSetup,
-                                    onToggleRootEngine = onToggleRootEngine,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -356,21 +370,6 @@ fun OverviewContent(
                                         .testTag("overview_app_${app.uid}"),
                                 )
                             }
-                        }
-
-                        item(key = "shortcuts_header") {
-                            SectionHeader(
-                                title = stringResource(R.string.section_shortcuts),
-                                modifier = Modifier.padding(top = 10.dp),
-                            )
-                        }
-
-                        item(key = "shortcuts_group") {
-                            OverviewShortcutsGroup(
-                                onOpenRules = onOpenRules,
-                                onOpenSetup = onOpenSetup,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                         }
                     }
                 }
@@ -425,16 +424,18 @@ fun OverviewContent(
                         )
                     }
 
-                    item(key = "activity_chart") {
-                        OverviewChartCard(
-                            chartBuckets = chartBuckets,
-                            selectedBucketIdx = selectedBucketIdx,
-                            selectedBucket = selectedBucket,
-                            onSelectIndex = { selectedBucketIdx = it },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = 720.dp),
-                        )
+                    if (hasAnyTraffic) {
+                        item(key = "activity_chart") {
+                            OverviewChartCard(
+                                chartBuckets = chartBuckets,
+                                selectedBucketIdx = selectedBucketIdx,
+                                selectedBucket = selectedBucket,
+                                onSelectIndex = { selectedBucketIdx = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 720.dp),
+                            )
+                        }
                     }
 
                     if (activeAlerts.isNotEmpty()) {
@@ -490,7 +491,6 @@ fun OverviewContent(
                                 rootStatus = rootStatus,
                                 running = daemonState.running,
                                 onOpenSetup = onOpenSetup,
-                                onToggleRootEngine = onToggleRootEngine,
                                 modifier = Modifier.widthIn(max = 720.dp),
                             )
                         }
@@ -512,25 +512,6 @@ fun OverviewContent(
                                     .testTag("overview_app_${app.uid}"),
                             )
                         }
-                    }
-
-                    item(key = "shortcuts_header") {
-                        SectionHeader(
-                            title = stringResource(R.string.section_shortcuts),
-                            modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .padding(top = 10.dp),
-                        )
-                    }
-
-                    item(key = "shortcuts_group") {
-                        OverviewShortcutsGroup(
-                            onOpenRules = onOpenRules,
-                            onOpenSetup = onOpenSetup,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = 720.dp),
-                        )
                     }
                 }
             }
@@ -770,30 +751,24 @@ private fun OverviewEmptyCard(
     rootStatus: RootStatus,
     running: Boolean,
     onOpenSetup: () -> Unit,
-    onToggleRootEngine: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     InlineEmptyMessage(
-        title = if (rootStatus == RootStatus.DENIED) {
-            stringResource(R.string.root_required_banner_title)
-        } else {
-            stringResource(R.string.empty_overview_title)
+        title = when {
+            rootStatus == RootStatus.DENIED -> stringResource(R.string.root_required_banner_title)
+            running -> stringResource(R.string.empty_overview_listening_title)
+            else -> stringResource(R.string.empty_overview_title)
         },
-        body = if (rootStatus == RootStatus.DENIED) {
-            stringResource(R.string.root_required_banner_body)
-        } else {
-            stringResource(R.string.empty_overview_body)
+        body = when {
+            rootStatus == RootStatus.DENIED -> stringResource(R.string.root_required_banner_body)
+            running -> stringResource(R.string.empty_overview_listening_body)
+            else -> stringResource(R.string.empty_overview_body)
         },
         icon = Icons.Outlined.Security,
         actionLabel = if (rootStatus == RootStatus.DENIED) {
             stringResource(R.string.action_open_setup)
-        } else if (!running) {
-            stringResource(R.string.action_start_engine)
         } else null,
-        onAction = {
-            if (rootStatus == RootStatus.DENIED) onOpenSetup()
-            else onToggleRootEngine()
-        },
+        onAction = if (rootStatus == RootStatus.DENIED) onOpenSetup else null,
         modifier = modifier,
     )
 }
@@ -884,47 +859,6 @@ private fun TopAppOverviewRow(
         },
         modifier = modifier,
     )
-}
-
-@Composable
-private fun OverviewShortcutsGroup(
-    onOpenRules: () -> Unit,
-    onOpenSetup: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(SegmentedGap),
-    ) {
-        SegmentedListItem(
-            index = 0,
-            count = 2,
-            onClick = onOpenRules,
-            leadingContent = {
-                ShapedIcon(
-                    icon = Icons.Outlined.Tune,
-                    shapeKind = ExpressiveShapeKind.COOKIE_4,
-                )
-            },
-            headline = { Text(stringResource(R.string.shortcut_rules_title)) },
-            supportingContent = { Text(stringResource(R.string.section_domain_blocks)) },
-            modifier = Modifier.testTag("overview_rules_shortcut"),
-        )
-        SegmentedListItem(
-            index = 1,
-            count = 2,
-            onClick = onOpenSetup,
-            leadingContent = {
-                ShapedIcon(
-                    icon = Icons.Outlined.Security,
-                    shapeKind = ExpressiveShapeKind.COOKIE_9,
-                )
-            },
-            headline = { Text(stringResource(R.string.shortcut_setup_title)) },
-            supportingContent = { Text(stringResource(R.string.setup_subtitle)) },
-            modifier = Modifier.testTag("overview_setup_shortcut"),
-        )
-    }
 }
 
 @Composable

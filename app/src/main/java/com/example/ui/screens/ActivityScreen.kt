@@ -10,10 +10,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -23,6 +26,7 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +49,6 @@ import com.example.R
 import com.example.data.local.ConnectionEventEntity
 import com.example.ui.common.AppIconAvatar
 import com.example.ui.common.BigEyeTopSearchHeader
-import com.example.ui.common.ConnectedButtonGroup
 import com.example.ui.common.InlineEmptyMessage
 import com.example.ui.common.MorphingCaptureFab
 import com.example.ui.common.SegmentedGap
@@ -146,16 +149,25 @@ fun ActivityScreen(
                 )
             }
 
-            ConnectedButtonGroup(
-                options = filterOptions,
-                selected = selectedChip,
-                onSelect = viewModel::setConnectionFilterChip,
-                testTagPrefix = "live_filter",
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .fillMaxWidth()
                     .widthIn(max = 720.dp)
                     .align(Alignment.CenterHorizontally),
-            )
+            ) {
+                items(filterOptions, key = { it.first.name }) { (chip, label) ->
+                    FilterChip(
+                        selected = selectedChip == chip,
+                        onClick = { viewModel.setConnectionFilterChip(chip) },
+                        label = { Text(label) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("live_filter_${chip.name.lowercase()}"),
+                    )
+                }
+            }
 
             if (isEmpty) {
                 InlineEmptyMessage(
@@ -218,20 +230,22 @@ fun ActivityScreen(
             }
         }
 
-        MorphingCaptureFab(
-            isPausedOrStopped = livePaused,
-            icon = if (livePaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-            contentDescription = if (livePaused) {
-                stringResource(R.string.cd_resume_live)
-            } else {
-                stringResource(R.string.cd_pause_live)
-            },
-            onClick = { viewModel.toggleLiveFeedPaused() },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp)
-                .testTag("live_pause_resume_fab"),
-        )
+        if (daemonRunning || !isEmpty || livePaused) {
+            MorphingCaptureFab(
+                isPausedOrStopped = livePaused,
+                icon = if (livePaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                contentDescription = if (livePaused) {
+                    stringResource(R.string.cd_resume_live)
+                } else {
+                    stringResource(R.string.cd_pause_live)
+                },
+                onClick = { viewModel.toggleLiveFeedPaused() },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(20.dp)
+                    .testTag("live_pause_resume_fab"),
+            )
+        }
     }
 }
 

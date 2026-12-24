@@ -207,15 +207,17 @@ fun RulesAndSetupContent(
                         contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     ) {
-                        item(key = "setup_link") {
-                            RulesSetupSummaryRow(
-                                rootStatus = rootStatus,
-                                caReady = caStatus.isReadyForMitm,
-                                onOpenSetup = onOpenSetup,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp),
-                            )
+                        if (rootStatus == RootStatus.DENIED) {
+                            item(key = "setup_link") {
+                                RulesSetupSummaryRow(
+                                    rootStatus = rootStatus,
+                                    caReady = caStatus.isReadyForMitm,
+                                    onOpenSetup = onOpenSetup,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 8.dp),
+                                )
+                            }
                         }
                         item(key = "domain_rules_header") {
                             SectionHeader(
@@ -293,15 +295,17 @@ fun RulesAndSetupContent(
                     verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    item(key = "setup_link") {
-                        RulesSetupSummaryRow(
-                            rootStatus = rootStatus,
-                            caReady = caStatus.isReadyForMitm,
-                            onOpenSetup = onOpenSetup,
-                            modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .padding(bottom = 8.dp),
-                        )
+                    if (rootStatus == RootStatus.DENIED) {
+                        item(key = "setup_link") {
+                            RulesSetupSummaryRow(
+                                rootStatus = rootStatus,
+                                caReady = caStatus.isReadyForMitm,
+                                onOpenSetup = onOpenSetup,
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .padding(bottom = 8.dp),
+                            )
+                        }
                     }
 
                     if (domainRules.isNotEmpty()) {
@@ -333,7 +337,7 @@ fun RulesAndSetupContent(
                             trailing = "${rules.size}",
                             modifier = Modifier
                                 .widthIn(max = 720.dp)
-                                .padding(top = 8.dp),
+                                .padding(top = if (domainRules.isNotEmpty() || rootStatus == RootStatus.DENIED) 8.dp else 0.dp),
                         )
                     }
 

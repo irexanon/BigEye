@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -19,8 +21,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.Launch
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Security
@@ -60,6 +66,7 @@ import com.example.R
 import com.example.root.RootStatus
 import com.example.ui.common.BigEyeFlexibleTopBar
 import com.example.ui.common.ExpressiveShapeKind
+import com.example.ui.common.Reveal
 import com.example.ui.common.SectionHeader
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
@@ -75,6 +82,7 @@ fun FirstLaunchGuideScreen(
     viewModel: ShellViewModel,
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
+    var showOptionalHttps by rememberSaveable { mutableStateOf(false) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val rootStatus = state.rootStatus
     val caStatus = state.caStatus
@@ -89,6 +97,7 @@ fun FirstLaunchGuideScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 usageAccessGranted = hasUsageAccessPermission(context)
+                viewModel.refreshDiagnostics()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -121,14 +130,17 @@ fun FirstLaunchGuideScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (step > 0) {
                     TextButton(
                         onClick = { step -= 1 },
-                        modifier = Modifier.testTag("onboarding_back_button"),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("onboarding_back_button"),
                     ) {
                         Text(stringResource(R.string.cd_back))
                     }
@@ -143,7 +155,9 @@ fun FirstLaunchGuideScreen(
                             viewModel.completeOnboarding()
                         }
                     },
-                    modifier = Modifier.testTag("onboarding_next_button"),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("onboarding_next_button"),
                 ) {
                     Text(
                         if (step < 2) stringResource(R.string.onboarding_continue)
@@ -347,10 +361,50 @@ fun FirstLaunchGuideScreen(
                                 )
                             }
                             item {
-                                SectionHeader(
-                                    title = stringResource(R.string.onboarding_optional_mitm),
-                                    modifier = Modifier.widthIn(max = 720.dp),
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .widthIn(max = 720.dp)
+                                        .padding(bottom = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(SegmentedGap),
+                                ) {
+                                    SegmentedListItem(
+                                        index = 0,
+                                        count = 3,
+                                        leadingContent = {
+                                            ShapedIcon(
+                                                icon = Icons.Outlined.Radar,
+                                                shapeKind = ExpressiveShapeKind.COOKIE_9,
+                                            )
+                                        },
+                                        headline = { Text(stringResource(R.string.onboarding_ready_card1_title)) },
+                                        supportingContent = { Text(stringResource(R.string.onboarding_ready_card1_body)) },
+                                    )
+                                    SegmentedListItem(
+                                        index = 1,
+                                        count = 3,
+                                        leadingContent = {
+                                            ShapedIcon(
+                                                icon = Icons.Outlined.Block,
+                                                shapeKind = ExpressiveShapeKind.CLOVER_4,
+                                            )
+                                        },
+                                        headline = { Text(stringResource(R.string.onboarding_ready_card2_title)) },
+                                        supportingContent = { Text(stringResource(R.string.onboarding_ready_card2_body)) },
+                                    )
+                                    SegmentedListItem(
+                                        index = 2,
+                                        count = 3,
+                                        leadingContent = {
+                                            ShapedIcon(
+                                                icon = Icons.Outlined.LockOpen,
+                                                shapeKind = ExpressiveShapeKind.GEM,
+                                            )
+                                        },
+                                        headline = { Text(stringResource(R.string.onboarding_ready_card3_title)) },
+                                        supportingContent = { Text(stringResource(R.string.onboarding_ready_card3_body)) },
+                                    )
+                                }
                             }
                             item {
                                 Column(
@@ -359,64 +413,82 @@ fun FirstLaunchGuideScreen(
                                         .widthIn(max = 720.dp),
                                     verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                                 ) {
-                                    val caError = caStatus.lastError
                                     SegmentedListItem(
                                         index = 0,
-                                        count = 2,
-                                        onClick = { viewModel.installSystemCa(prefs.bootCaScriptEnabled) },
-                                        headline = { Text(stringResource(R.string.ca_install_apex)) },
-                                        supportingContent = {
-                                            Text(
-                                                when {
-                                                    !caError.isNullOrBlank() -> caError
-                                                    caStatus.isReadyForMitm -> stringResource(
-                                                        R.string.setup_step2_ok,
-                                                        caStatus.hashFilename,
+                                        count = if (showOptionalHttps) 3 else 1,
+                                        onClick = { showOptionalHttps = !showOptionalHttps },
+                                        headline = { Text(stringResource(R.string.onboarding_optional_mitm_expand)) },
+                                        leadingContent = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null) },
+                                        trailingContent = {
+                                            Icon(
+                                                imageVector = if (showOptionalHttps) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                                contentDescription = stringResource(R.string.cd_expand),
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("onboarding_expand_https_row"),
+                                    )
+                                    Reveal(visible = showOptionalHttps) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(SegmentedGap)) {
+                                            val caError = caStatus.lastError
+                                            SegmentedListItem(
+                                                index = 1,
+                                                count = 3,
+                                                onClick = { viewModel.installSystemCa(prefs.bootCaScriptEnabled) },
+                                                headline = { Text(stringResource(R.string.ca_install_apex)) },
+                                                supportingContent = {
+                                                    Text(
+                                                        when {
+                                                            !caError.isNullOrBlank() -> caError
+                                                            caStatus.isReadyForMitm -> stringResource(
+                                                                R.string.setup_step2_ok,
+                                                                caStatus.hashFilename,
+                                                            )
+                                                            else -> stringResource(R.string.setup_step2_fail)
+                                                        }
                                                     )
-                                                    else -> stringResource(R.string.setup_step2_fail)
-                                                }
+                                                },
+                                                leadingContent = {
+                                                    Icon(Icons.Outlined.VerifiedUser, contentDescription = null)
+                                                },
+                                                trailingContent = {
+                                                    if (caStatus.isReadyForMitm) {
+                                                        Icon(
+                                                            Icons.Filled.CheckCircle,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                        )
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("onboarding_mount_ca_row"),
                                             )
-                                        },
-                                        leadingContent = {
-                                            Icon(Icons.Outlined.VerifiedUser, contentDescription = null)
-                                        },
-                                        trailingContent = {
-                                            if (caStatus.isReadyForMitm) {
-                                                Icon(
-                                                    Icons.Filled.CheckCircle,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("onboarding_mount_ca_row"),
-                                    )
-                                    SegmentedListItem(
-                                        index = 1,
-                                        count = 2,
-                                        onClick = { viewModel.openLSPosedManager() },
-                                        headline = { Text(stringResource(R.string.setup_action_open_lsposed)) },
-                                        supportingContent = {
-                                            val scopedPart = stringResource(
-                                                R.string.label_scoped_count,
-                                                xposedStatus.scopedPackages.size,
+                                            SegmentedListItem(
+                                                index = 2,
+                                                count = 3,
+                                                onClick = { viewModel.openLSPosedManager() },
+                                                headline = { Text(stringResource(R.string.setup_action_open_lsposed)) },
+                                                supportingContent = {
+                                                    val scopedPart = stringResource(
+                                                        R.string.label_scoped_count,
+                                                        xposedStatus.scopedPackages.size,
+                                                    )
+                                                    Text(
+                                                        if (xposedStatus.isServiceBound) {
+                                                            "${xposedStatus.frameworkName} • $scopedPart"
+                                                        } else {
+                                                            stringResource(R.string.setup_step3_fail)
+                                                        }
+                                                    )
+                                                },
+                                                leadingContent = {
+                                                    Icon(Icons.Outlined.Extension, contentDescription = null)
+                                                },
+                                                trailingContent = {
+                                                    Icon(Icons.AutoMirrored.Outlined.Launch, contentDescription = null)
+                                                },
+                                                modifier = Modifier.testTag("onboarding_lsposed_row"),
                                             )
-                                            Text(
-                                                if (xposedStatus.isServiceBound) {
-                                                    "${xposedStatus.frameworkName} • $scopedPart"
-                                                } else {
-                                                    stringResource(R.string.setup_step3_fail)
-                                                }
-                                            )
-                                        },
-                                        leadingContent = {
-                                            Icon(Icons.Outlined.Extension, contentDescription = null)
-                                        },
-                                        trailingContent = {
-                                            Icon(Icons.AutoMirrored.Outlined.Launch, contentDescription = null)
-                                        },
-                                        modifier = Modifier.testTag("onboarding_lsposed_row"),
-                                    )
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -21,13 +21,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Launch
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Http
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.Button
@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.common.ActivityBucketUi
-import com.example.ui.common.AlertContainerShape
 import com.example.ui.common.AppIconAvatar
 import com.example.ui.common.BigEyeFlexibleTopBar
 import com.example.ui.common.ExpressiveActivityChart
@@ -68,6 +67,7 @@ import com.example.ui.common.FeatureGuideSheet
 import com.example.ui.common.FloatingActionToolbar
 import com.example.ui.common.PeriodChip
 import com.example.ui.common.PinningBypassWarningDialog
+import com.example.ui.common.Reveal
 import com.example.ui.common.SectionHeader
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
@@ -254,31 +254,6 @@ fun AppDetailScreen(
                     }
                 }
 
-                if (policy.inspectHttps) {
-                    item(key = "app_quic_notice") {
-                        Surface(
-                            shape = AlertContainerShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = 720.dp)
-                                .padding(bottom = 8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(Icons.Outlined.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text(
-                                    text = stringResource(R.string.inspector_quic_notice),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-
                 item(key = "chart_header") {
                     Row(
                         modifier = Modifier
@@ -320,13 +295,32 @@ fun AppDetailScreen(
                 }
 
                 item(key = "policy_header") {
-                    SectionHeader(
-                        title = stringResource(R.string.app_detail_policy),
-                        modifier = Modifier.widthIn(max = 720.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 720.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SectionHeader(
+                            title = stringResource(R.string.app_detail_policy),
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { showDeepCaptureGuide = true },
+                            modifier = Modifier.testTag("app_detail_deep_help"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                                contentDescription = stringResource(R.string.cd_help),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
 
                 item(key = "policy_switches") {
+                    val visibleCount = if (policy.inspectHttps) 4 else 2
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -350,7 +344,7 @@ fun AppDetailScreen(
                             },
                             leadingContent = { Icon(Icons.Outlined.Block, contentDescription = null) },
                             index = 0,
-                            count = 4,
+                            count = visibleCount,
                             modifier = Modifier.testTag("switch_block_network"),
                         )
 
@@ -374,53 +368,57 @@ fun AppDetailScreen(
                             },
                             leadingContent = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
                             index = 1,
-                            count = 4,
+                            count = visibleCount,
                             modifier = Modifier.testTag("switch_inspect_https"),
                         )
 
-                        SegmentedSwitchRow(
-                            title = stringResource(R.string.policy_drop_quic),
-                            summary = stringResource(R.string.policy_drop_quic_desc),
-                            checked = policy.dropQuic,
-                            onCheckedChange = { checked ->
-                                viewModel.updateAppPolicy(
-                                    uid = uid,
-                                    packageName = policy.packageName,
-                                    inspectHttps = policy.inspectHttps,
-                                    dropQuic = checked,
-                                    blockNetwork = policy.blockNetwork,
-                                    bypassPinningHint = policy.bypassPinningHint,
+                        Reveal(visible = policy.inspectHttps) {
+                            Column(verticalArrangement = Arrangement.spacedBy(SegmentedGap)) {
+                                SegmentedSwitchRow(
+                                    title = stringResource(R.string.policy_drop_quic),
+                                    summary = stringResource(R.string.policy_drop_quic_desc),
+                                    checked = policy.dropQuic,
+                                    onCheckedChange = { checked ->
+                                        viewModel.updateAppPolicy(
+                                            uid = uid,
+                                            packageName = policy.packageName,
+                                            inspectHttps = policy.inspectHttps,
+                                            dropQuic = checked,
+                                            blockNetwork = policy.blockNetwork,
+                                            bypassPinningHint = policy.bypassPinningHint,
+                                        )
+                                    },
+                                    leadingContent = { Icon(Icons.Outlined.Speed, contentDescription = null) },
+                                    index = 2,
+                                    count = 4,
+                                    modifier = Modifier.testTag("switch_drop_quic"),
                                 )
-                            },
-                            leadingContent = { Icon(Icons.Outlined.Speed, contentDescription = null) },
-                            index = 2,
-                            count = 4,
-                            modifier = Modifier.testTag("switch_drop_quic"),
-                        )
 
-                        SegmentedSwitchRow(
-                            title = stringResource(R.string.policy_bypass_pinning),
-                            summary = stringResource(R.string.policy_bypass_pinning_desc),
-                            checked = policy.bypassPinningHint,
-                            onCheckedChange = { checked ->
-                                if (checked) {
-                                    showPinningDialog = true
-                                } else {
-                                    viewModel.updateAppPolicy(
-                                        uid = uid,
-                                        packageName = policy.packageName,
-                                        inspectHttps = policy.inspectHttps,
-                                        dropQuic = policy.dropQuic,
-                                        blockNetwork = policy.blockNetwork,
-                                        bypassPinningHint = false,
-                                    )
-                                }
-                            },
-                            leadingContent = { Icon(Icons.Outlined.Extension, contentDescription = null) },
-                            index = 3,
-                            count = 4,
-                            modifier = Modifier.testTag("switch_bypass_pinning"),
-                        )
+                                SegmentedSwitchRow(
+                                    title = stringResource(R.string.policy_bypass_pinning),
+                                    summary = stringResource(R.string.policy_bypass_pinning_desc),
+                                    checked = policy.bypassPinningHint,
+                                    onCheckedChange = { checked ->
+                                        if (checked) {
+                                            showPinningDialog = true
+                                        } else {
+                                            viewModel.updateAppPolicy(
+                                                uid = uid,
+                                                packageName = policy.packageName,
+                                                inspectHttps = policy.inspectHttps,
+                                                dropQuic = policy.dropQuic,
+                                                blockNetwork = policy.blockNetwork,
+                                                bypassPinningHint = false,
+                                            )
+                                        }
+                                    },
+                                    leadingContent = { Icon(Icons.Outlined.Extension, contentDescription = null) },
+                                    index = 3,
+                                    count = 4,
+                                    modifier = Modifier.testTag("switch_bypass_pinning"),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -652,6 +650,7 @@ fun AppDetailScreen(
     if (showDeepCaptureGuide) {
         FeatureGuideSheet(
             guideId = FeatureGuideId.DEEP_CAPTURE,
+            confirmLabel = if (policy.inspectHttps) stringResource(R.string.guide_got_it) else null,
             statusNote = if (state.isCaTrusted) {
                 stringResource(R.string.guide_deep_ca_ready_note)
             } else {

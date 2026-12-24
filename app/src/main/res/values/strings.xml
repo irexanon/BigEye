@@ -54,8 +54,15 @@
     <string name="onboarding_step1_body">BigEye uses root access to see where apps connect and block unwanted traffic — with no VPN slot used, no account, and nothing sent to any cloud.</string>
     <string name="onboarding_step2_title">See Background &amp; Website Activity</string>
     <string name="onboarding_step2_body">Grant Usage Access so BigEye can spot when apps upload data in the background or while your screen is off, and choose your everyday defaults below.</string>
-    <string name="onboarding_step3_title">Optional: Read Inside HTTPS</string>
-    <string name="onboarding_step3_body">Monitoring data usage and blocking apps already work without this step. Only set up a trusted certificate if you want to inspect the contents of encrypted HTTPS requests.</string>
+    <string name="onboarding_step3_title">You\'re All Set</string>
+    <string name="onboarding_step3_body">Monitoring data usage, watching live connections, and blocking unwanted apps or trackers work right out of the box.</string>
+    <string name="onboarding_ready_card1_title">Watch Data &amp; Live Connections</string>
+    <string name="onboarding_ready_card1_body">Tap Start Monitoring on the Usage tab to see what every app sends in real time.</string>
+    <string name="onboarding_ready_card2_title">Block Apps or Websites in One Tap</string>
+    <string name="onboarding_ready_card2_body">Mute an entire app or block a specific tracker domain without using Android\'s VPN slot.</string>
+    <string name="onboarding_ready_card3_title">Deep HTTPS Inspection (Optional)</string>
+    <string name="onboarding_ready_card3_body">Only needed if you want to read inside encrypted requests. BigEye will guide you when you turn it on.</string>
+    <string name="onboarding_optional_mitm_expand">Set up HTTPS certificate now (optional)</string>
     <string name="onboarding_usage_access_header">Background Activity Detection</string>
     <string name="onboarding_usage_access_title">Usage Access Permission</string>
     <string name="onboarding_usage_access_granted">Allowed — BigEye can separate foreground vs. background uploads</string>
@@ -117,6 +124,8 @@
     <string name="shortcut_rules_title">Rules &amp; Blocked Sites</string>
     <string name="empty_overview_title">No traffic recorded yet</string>
     <string name="empty_overview_body">Tap Start Monitoring above to see which apps send data, run in the background, or talk to trackers.</string>
+    <string name="empty_overview_listening_title">Listening for activity</string>
+    <string name="empty_overview_listening_body">BigEye is watching quietly in the background. Open any app and its usage will appear here in a few seconds.</string>
     <string name="root_required_banner_title">Root Access Needed</string>
     <string name="root_required_banner_body">BigEye needs root permission in Magisk, KernelSU, or APatch to monitor and block app traffic without taking up Android\'s VPN slot.</string>
 
@@ -144,6 +153,7 @@
     <string name="inspector_proxy_offline">Inspector Paused</string>
     <string name="inspector_target_apps">Apps Being Inspected</string>
     <string name="inspector_pick_apps">Choose Apps</string>
+    <string name="inspector_manage_rules">Manage Rules</string>
     <string name="inspector_no_targets">No apps selected yet. Open any app in the Apps tab and turn on Deep Capture to read its requests.</string>
     <string name="inspector_quic_notice">While Deep Capture is on for an app, BigEye switches its fast UDP/QUIC traffic to standard HTTPS so requests can be read. Turn it off if an app feels slow.</string>
     <string name="inspector_limits_notice">Encrypted HTTPS bodies only show for apps you opt in to after setting up a trusted certificate. Some banking or high-security apps lock their certificates and cannot be opened.</string>
@@ -204,6 +214,14 @@
     <string name="apps_search_hint">Search app name or package…</string>
     <string name="apps_select_detail_title">Select an App</string>
     <string name="apps_select_detail_body">Pick any app to check its data usage, contacted websites, internet block switch, and HTTPS inspection.</string>
+    <string name="empty_apps_search_title">No matching apps</string>
+    <string name="empty_apps_search_body">Try a different app name or package identifier.</string>
+    <string name="empty_apps_active_title">No active apps yet</string>
+    <string name="empty_apps_active_body">Apps that send or receive data while monitoring is active will appear here.</string>
+    <string name="empty_apps_inspected_title">No apps using Deep Capture</string>
+    <string name="empty_apps_inspected_body">Open any app and turn on Deep Capture to inspect its encrypted HTTPS traffic.</string>
+    <string name="empty_apps_blocked_title">No blocked apps</string>
+    <string name="empty_apps_blocked_body">Apps you mute from the internet will be listed here so you can allow them anytime.</string>
     <string name="filter_all">All</string>
     <string name="filter_active">Active</string>
     <string name="filter_inspected">Inspecting</string>
@@ -312,7 +330,8 @@
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
-    <string name="section_environment_settings">Monitoring &amp; Safety</string>
+    <string name="section_setup_and_safety">Setup, Rules &amp; Safety</string>
+    <string name="section_environment_settings">Monitoring Options</string>
     <string name="section_display">Look &amp; Feel</string>
     <string name="section_network_ports">Local Ports (Advanced)</string>
     <string name="section_data">Storage, Guides &amp; Privacy</string>
