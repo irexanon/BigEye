@@ -2,14 +2,14 @@
 -dontwarn io.github.libxposed.api.**
 -dontwarn io.netty.**
 -dontwarn org.bouncycastle.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
 -dontwarn javax.naming.**
 -dontwarn java.lang.instrument.**
 -dontwarn sun.misc.Unsafe
 
 -keep class com.example.xposed.** { *; }
--keep class com.example.daemon.BigEyeRootDaemon {
-    public static void main(java.lang.String[]);
-}
+-keep class com.example.daemon.** { *; }
 -keep class * extends androidx.room.RoomDatabase
 -keepclassmembers class * extends androidx.room.RoomDatabase { <init>(); }
 -keep @androidx.room.Entity class * { *; }
