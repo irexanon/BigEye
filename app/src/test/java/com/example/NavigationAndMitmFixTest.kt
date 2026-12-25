@@ -224,4 +224,156 @@ class NavigationAndMitmFixTest {
         val panicScript = IptablesController.buildPanicRestoreScript("a1b2c3d4.0", "deadbeef.0")
         assertTrue(panicScript.contains("/data/misc/user/*/cacerts-added/\"deadbeef.0\""))
     }
+
+    @Test
+    fun `HostDisplayFormatter simplifies protocols hides raw IPs and filters noisy CDN alerts`() {
+        assertEquals("HTTPS", com.example.ui.common.HostDisplayFormatter.formatProtocolLabel("TCP", 443))
+        assertEquals("HTTP", com.example.ui.common.HostDisplayFormatter.formatProtocolLabel("TCP", 80))
+        assertEquals("QUIC", com.example.ui.common.HostDisplayFormatter.formatProtocolLabel("UDP", 443))
+        assertEquals("DNS", com.example.ui.common.HostDisplayFormatter.formatProtocolLabel("UDP", 53))
+        assertEquals("TCP :8443", com.example.ui.common.HostDisplayFormatter.formatProtocolLabel("TCP", 8443))
+
+        assertEquals(null, com.example.ui.common.HostDisplayFormatter.formatOverviewSubtitleHost("142.251.157.7"))
+        assertEquals("Google Servers", com.example.ui.common.HostDisplayFormatter.formatOverviewSubtitleHost("sin11s04-in-f14.1e100.net"))
+        assertEquals("aistudio.google.com", com.example.ui.common.HostDisplayFormatter.formatOverviewSubtitleHost("aistudio.google.com"))
+
+        assertTrue(com.example.ui.common.HostDisplayFormatter.isNoisyInfrastructureHost("142.251.154.155"))
+        assertTrue(com.example.ui.common.HostDisplayFormatter.isNoisyInfrastructureHost("sin11s04-in-f14.1e100.net"))
+        assertTrue(com.example.ui.common.HostDisplayFormatter.isNoisyInfrastructureHost("d1234.cloudfront.net"))
+        assertFalse(com.example.ui.common.HostDisplayFormatter.isNoisyInfrastructureHost("metrics.example.com"))
+    }
+
+    @Test
+    fun `LiveViewModel groupConnections collapses repeated socket hits and sums bytes`() {
+        val events = listOf(
+            com.example.data.local.ConnectionEventEntity(
+                id = 3,
+                timestamp = 3000L,
+                uid = 10520,
+                packageName = "com.chrome.dev",
+                appName = "Chrome Dev",
+                domain = "aistudio.google.com",
+                remoteIp = "142.251.157.7",
+                remotePort = 443,
+                protocol = "TCP",
+                blocked = false,
+                isEncrypted = true,
+                bytesSent = 500L,
+                bytesReceived = 1500L,
+            ),
+            com.example.data.local.ConnectionEventEntity(
+                id = 2,
+                timestamp = 2000L,
+                uid = 10520,
+                packageName = "com.chrome.dev",
+                appName = "Chrome Dev",
+                domain = "aistudio.google.com",
+                remoteIp = "142.251.157.7",
+                remotePort = 443,
+                protocol = "TCP",
+                blocked = false,
+                isEncrypted = true,
+                bytesSent = 300L,
+                bytesReceived = 700L,
+            ),
+            com.example.data.local.ConnectionEventEntity(
+                id = 1,
+                timestamp = 1000L,
+                uid = 10520,
+                packageName = "com.chrome.dev",
+                appName = "Chrome Dev",
+                domain = "aistudio.google.com",
+                remoteIp = "142.251.157.7",
+                remotePort = 443,
+                protocol = "UDP",
+                blocked = false,
+                isEncrypted = true,
+                bytesSent = 100L,
+                bytesReceived = 200L,
+            ),
+        )
+
+        val groups = com.example.ui.viewmodel.LiveViewModel.groupConnections(events)
+        assertEquals(2, groups.size)
+        assertEquals("HTTPS", groups[0].protocolLabel)
+        assertEquals(2, groups[0].hitCount)
+        assertEquals(800L, groups[0].totalSent)
+        assertEquals(2200L, groups[0].totalReceived)
+        assertEquals(3L, groups[0].representative.id)
+        assertEquals("QUIC", groups[1].protocolLabel)
+        assertEquals(1, groups[1].hitCount)
+    }
+
+    @OptIn(ExperimentalSharedTransitionApi::class)
+    @Test
+    fun `AppDetailScreen switches cleanly between Overview Websites and Requests tabs`() {
+        val app = ApplicationProvider.getApplicationContext<BigEyeApplication>()
+        val container = app.container
+        val detailVm = AppDetailViewModel(container)
+        val uid = 10999
+
+        runBlocking {
+            container.dao.upsertDomainStats(
+                com.example.data.local.AppDomainStatsEntity(
+                    uid = uid,
+                    domain = "alkalimakersuiteapplets-pa.clients6.google.com",
+                    bytesSent = 4096L,
+                    bytesReceived = 8192L,
+                    hitCount = 9,
+                    lastSeenAt = System.currentTimeMillis(),
+                    countryCode = "US",
+                    lastProtocol = "TCP",
+                )
+            )
+            container.dao.insertFlow(
+                com.example.data.local.TrafficFlowEntity(
+                    timestamp = System.currentTimeMillis(),
+                    uid = uid,
+                    packageName = "com.chrome.dev",
+                    appName = "Chrome Dev",
+                    scheme = "https",
+                    method = "POST",
+                    host = "aistudio.google.com",
+                    port = 443,
+                    path = "/v1/generate",
+                    protocol = "HTTP/2",
+                    statusCode = 200,
+                    requestHeadersJson = "{}",
+                    requestBody = "",
+                    responseHeadersJson = "{}",
+                    responseBody = "{}",
+                    contentType = "application/json",
+                    bytesSent = 1024L,
+                    bytesReceived = 2048L,
+                    durationMs = 45L,
+                    tlsStatus = "DECRYPTED",
+                    isPinnedError = false,
+                    isRewritten = false,
+                    isWebSocket = false,
+                    isEncrypted = true,
+                )
+            )
+        }
+
+        composeRule.setContent {
+            BigEyeTheme(themeMode = ThemeMode.DARK, useDynamicColor = false) {
+                AppDetailScreen(
+                    uid = uid,
+                    viewModel = detailVm,
+                    onBack = {},
+                    onOpenFlow = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Quick action strip and Overview controls visible by default
+        composeRule.onNodeWithTag("toolbar_block_app").assertIsDisplayed()
+        composeRule.onNodeWithTag("toolbar_deep_capture").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_detail_tab_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_detail_tab_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("app_detail_tab_2").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+    }
 }

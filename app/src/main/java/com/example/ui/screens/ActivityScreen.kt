@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -39,8 +41,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -56,14 +56,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.paging.LoadState
-import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.paging.compose.itemKey
 import com.example.R
-import com.example.data.local.ConnectionEventEntity
 import com.example.ui.common.AppIconAvatar
 import com.example.ui.common.BigEyeLoadingIndicator
 import com.example.ui.common.BigEyeTopSearchHeader
+import com.example.ui.common.HostDisplayFormatter
 import com.example.ui.common.InlineEmptyMessage
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
@@ -72,11 +69,12 @@ import com.example.ui.common.TouchPointMenuBox
 import com.example.ui.common.formatBytes
 import com.example.ui.common.formatTimestamp
 import com.example.ui.common.rememberAnimationsEnabled
-import com.example.ui.common.sharedElementIfAvailable
 import com.example.ui.theme.MonoCodeStyle
 import com.example.ui.theme.RowStatStyle
 import com.example.ui.viewmodel.ConnectionFilterChip
+import com.example.ui.viewmodel.LiveConnectionGroup
 import com.example.ui.viewmodel.LiveViewModel
+import java.util.Locale
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -89,12 +87,11 @@ fun ActivityScreen(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val lazyPagingItems = viewModel.pagedConnections.collectAsLazyPagingItems()
 
     val searchQuery = state.searchQuery
     val selectedChip = state.selectedChip
     val livePaused = state.livePaused
-    val frozenConnections = state.frozenConnections
+    val groups = state.groups
     val blockedKeys = state.blockedKeys
     val daemonRunning = state.daemonRunning
 
@@ -106,15 +103,9 @@ fun ActivityScreen(
         ConnectionFilterChip.DNS to stringResource(R.string.conn_chip_dns),
     )
 
-    val displayCount = if (livePaused) frozenConnections.size else lazyPagingItems.itemCount
-    val isLoading = !livePaused &&
-        lazyPagingItems.itemCount == 0 &&
-        lazyPagingItems.loadState.refresh is LoadState.Loading
-    val isEmpty = if (livePaused) {
-        frozenConnections.isEmpty()
-    } else {
-        lazyPagingItems.itemCount == 0 && lazyPagingItems.loadState.refresh !is LoadState.Loading
-    }
+    val displayCount = groups.size
+    val isLoading = state.isLoading && groups.isEmpty()
+    val isEmpty = !isLoading && groups.isEmpty()
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -286,42 +277,17 @@ fun ActivityScreen(
                     verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (livePaused) {
-                        itemsIndexed(frozenConnections, key = { _, c -> c.id }) { idx, conn ->
-                            ConnectionEventRow(
-                                idx = idx,
-                                count = frozenConnections.size,
-                                conn = conn,
-                                blockedKeys = blockedKeys,
-                                onOpenAppDetail = onOpenAppDetail,
-                                onToggleDomainBlock = viewModel::toggleDomainBlock,
-                                onToggleAppBlock = viewModel::toggleAppNetworkBlock,
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                modifier = Modifier.widthIn(max = 720.dp),
-                            )
-                        }
-                    } else {
-                        items(
-                            count = lazyPagingItems.itemCount,
-                            key = lazyPagingItems.itemKey { it.id },
-                        ) { idx ->
-                            val conn = lazyPagingItems[idx]
-                            if (conn != null) {
-                                ConnectionEventRow(
-                                    idx = idx,
-                                    count = lazyPagingItems.itemCount,
-                                    conn = conn,
-                                    blockedKeys = blockedKeys,
-                                    onOpenAppDetail = onOpenAppDetail,
-                                    onToggleDomainBlock = viewModel::toggleDomainBlock,
-                                    onToggleAppBlock = viewModel::toggleAppNetworkBlock,
-                                    sharedTransitionScope = sharedTransitionScope,
-                                    animatedVisibilityScope = animatedVisibilityScope,
-                                    modifier = Modifier.widthIn(max = 720.dp),
-                                )
-                            }
-                        }
+                    itemsIndexed(groups, key = { _, g -> g.key }) { idx, group ->
+                        LiveConnectionGroupRow(
+                            idx = idx,
+                            count = groups.size,
+                            group = group,
+                            blockedKeys = blockedKeys,
+                            onOpenAppDetail = onOpenAppDetail,
+                            onToggleDomainBlock = viewModel::toggleDomainBlock,
+                            onToggleAppBlock = viewModel::toggleAppNetworkBlock,
+                            modifier = Modifier.widthIn(max = 720.dp),
+                        )
                     }
                 }
             }
@@ -329,29 +295,28 @@ fun ActivityScreen(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun ConnectionEventRow(
+private fun LiveConnectionGroupRow(
     idx: Int,
     count: Int,
-    conn: ConnectionEventEntity,
+    group: LiveConnectionGroup,
     blockedKeys: Set<String>,
     onOpenAppDetail: (Int) -> Unit,
     onToggleDomainBlock: (Int, String) -> Unit,
     onToggleAppBlock: (Int, String) -> Unit,
-    sharedTransitionScope: SharedTransitionScope?,
-    animatedVisibilityScope: AnimatedVisibilityScope?,
     modifier: Modifier = Modifier,
 ) {
+    val conn = group.representative
     val targetDomain = conn.domain.trim()
+    val canBlockDomain = targetDomain.isNotBlank() && !HostDisplayFormatter.isIpAddress(targetDomain)
     val isDomainBlocked = targetDomain.isNotBlank() &&
-        "${conn.uid}:${targetDomain.lowercase()}" in blockedKeys
+        "${conn.uid}:${targetDomain.lowercase(Locale.ROOT)}" in blockedKeys
 
     val domainActionLabel = if (isDomainBlocked) stringResource(R.string.action_unblock_domain)
     else stringResource(R.string.action_block_domain)
     val blockAppLabel = stringResource(R.string.action_block_app)
     val rowA11yActions = buildList {
-        if (targetDomain.isNotBlank()) {
+        if (canBlockDomain) {
             add(
                 CustomAccessibilityAction(domainActionLabel) {
                     onToggleDomainBlock(conn.uid, targetDomain)
@@ -371,7 +336,7 @@ private fun ConnectionEventRow(
         onClick = { onOpenAppDetail(conn.uid) },
         accessibilityActions = rowA11yActions,
         menuContent = { dismiss ->
-            if (targetDomain.isNotBlank()) {
+            if (canBlockDomain) {
                 DropdownMenuItem(
                     text = { Text(domainActionLabel) },
                     leadingIcon = {
@@ -413,14 +378,25 @@ private fun ConnectionEventRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = targetDomain.ifBlank { conn.remoteIp },
-                        style = MonoCodeStyle,
-                        fontWeight = FontWeight.Medium,
+                        text = group.displayHost.ifBlank { conn.remoteIp },
+                        style = if (HostDisplayFormatter.isIpAddress(group.displayHost)) {
+                            MonoCodeStyle
+                        } else {
+                            MaterialTheme.typography.titleSmall
+                        },
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (conn.countryCode.isNotBlank()) {
+                    if (group.hitCount > 1) {
+                        SmallBadge(
+                            text = stringResource(R.string.live_grouped_count, group.hitCount),
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                    if (conn.countryCode.isNotBlank() && conn.countryCode != "LAN") {
                         SmallBadge(
                             text = conn.countryCode,
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -444,28 +420,24 @@ private fun ConnectionEventRow(
             },
             supportingContent = {
                 val reasonPart = if (conn.blockReason.isNotBlank()) " • ${conn.blockReason}" else ""
-                val bytesPart = if (conn.bytesSent + conn.bytesReceived > 0L) {
-                    " • ↑${formatBytes(conn.bytesSent)} ↓${formatBytes(conn.bytesReceived)}"
+                val bytesPart = if (group.totalSent + group.totalReceived > 0L) {
+                    " • ↑${formatBytes(group.totalSent)} ↓${formatBytes(group.totalReceived)}"
                 } else ""
                 Text(
-                    text = "${conn.appName} • ${conn.protocol} :${conn.remotePort} • ${formatTimestamp(conn.timestamp)}$bytesPart$reasonPart",
+                    text = "${conn.appName} • ${group.protocolLabel} • ${formatTimestamp(group.latestTimestamp)}$bytesPart$reasonPart",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             },
             trailingContent = {
-                if (targetDomain.isNotBlank()) {
+                if (canBlockDomain) {
                     IconButton(
                         onClick = { onToggleDomainBlock(conn.uid, targetDomain) },
                         modifier = Modifier.testTag("live_block_${conn.id}"),
                     ) {
                         Icon(
                             imageVector = if (isDomainBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
-                            contentDescription = if (isDomainBlocked) {
-                                stringResource(R.string.action_unblock_domain)
-                            } else {
-                                stringResource(R.string.action_block_domain)
-                            },
+                            contentDescription = domainActionLabel,
                             tint = if (isDomainBlocked) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                         )

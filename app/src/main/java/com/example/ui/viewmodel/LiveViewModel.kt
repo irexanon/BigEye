@@ -3,37 +3,44 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.paging.Pager
-import androidx.paging.PagingConfig
-import androidx.paging.PagingData
-import androidx.paging.cachedIn
 import com.example.BigEyeContainer
 import com.example.R
 import com.example.data.local.AppInspectionPolicyEntity
 import com.example.data.local.ConnectionEventEntity
 import com.example.data.local.DomainRuleEntity
+import com.example.ui.common.HostDisplayFormatter
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
+
+data class LiveConnectionGroup(
+    val key: String,
+    val representative: ConnectionEventEntity,
+    val displayHost: String,
+    val protocolLabel: String,
+    val hitCount: Int,
+    val latestTimestamp: Long,
+    val totalSent: Long,
+    val totalReceived: Long,
+)
 
 data class LiveUiState(
     val searchQuery: String = "",
     val selectedChip: ConnectionFilterChip = ConnectionFilterChip.ALL,
     val livePaused: Boolean = false,
-    val frozenConnections: List<ConnectionEventEntity> = emptyList(),
+    val groups: List<LiveConnectionGroup> = emptyList(),
+    val isLoading: Boolean = true,
     val blockedKeys: Set<String> = emptySet(),
     val daemonRunning: Boolean = false,
 )
@@ -52,7 +59,7 @@ class LiveViewModel(
         runCatching { ConnectionFilterChip.valueOf(name) }.getOrDefault(ConnectionFilterChip.ALL)
     }
     private val livePaused = savedStateHandle.getStateFlow(KEY_LIVE_PAUSED, false)
-    private val frozenConnections = MutableStateFlow<List<ConnectionEventEntity>>(emptyList())
+    private val frozenRawConnections = MutableStateFlow<List<ConnectionEventEntity>>(emptyList())
 
     init {
         if (livePaused.value) {
@@ -60,42 +67,42 @@ class LiveViewModel(
         }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-    val pagedConnections: Flow<PagingData<ConnectionEventEntity>> = combine(
-        selectedChip,
-        searchQuery.map { it.trim() }.debounce(200L).distinctUntilChanged(),
-    ) { chip, query ->
-        chip to query
-    }.flatMapLatest { (chip, query) ->
-        Pager(
-            config = PagingConfig(pageSize = 40, prefetchDistance = 20, enablePlaceholders = false),
-            pagingSourceFactory = { dao.pagingConnections(chip.name, query) },
-        ).flow
-    }.cachedIn(viewModelScope)
+    @OptIn(FlowPreview::class)
+    private val debouncedQuery = searchQuery
+        .map { it.trim() }
+        .debounce(150L)
+        .distinctUntilChanged()
 
-    private val feedStateFlow = combine(
+    private val filterStateFlow = combine(
         searchQuery,
+        debouncedQuery,
         selectedChip,
         livePaused,
-        frozenConnections,
-    ) { query, chip, paused, frozen ->
-        LiveFeedState(query, chip, paused, frozen)
+        frozenRawConnections,
+    ) { rawQuery, debounced, chip, paused, frozen ->
+        LiveFilterState(rawQuery, debounced, chip, paused, frozen)
     }
 
     val uiState: StateFlow<LiveUiState> = combine(
-        feedStateFlow,
+        filterStateFlow,
+        dao.observeRecentConnections(LIVE_BUFFER_LIMIT),
         dao.observeAllDomainRules(),
         rootShell.daemonState,
-    ) { feed, rules, daemon ->
+    ) { filter, recentConnections, rules, daemon ->
+        val sourceEvents = if (filter.paused) filter.frozen else recentConnections
+        val filtered = filterConnections(sourceEvents, filter.chip, filter.debouncedQuery)
+        val grouped = groupConnections(filtered)
         val blockedKeys = rules
             .filter { it.blockTraffic }
-            .map { "${it.uid}:${it.domain.lowercase()}" }
+            .map { "${it.uid}:${it.domain.lowercase(Locale.ROOT)}" }
             .toSet()
+
         LiveUiState(
-            searchQuery = feed.query,
-            selectedChip = feed.chip,
-            livePaused = feed.paused,
-            frozenConnections = feed.frozen,
+            searchQuery = filter.rawQuery,
+            selectedChip = filter.chip,
+            livePaused = filter.paused,
+            groups = grouped,
+            isLoading = false,
             blockedKeys = blockedKeys,
             daemonRunning = daemon.running,
         )
@@ -104,16 +111,10 @@ class LiveViewModel(
 
     fun setSearchQuery(query: String) {
         savedStateHandle[KEY_SEARCH_QUERY] = query
-        if (livePaused.value) {
-            refreshFrozenSnapshot()
-        }
     }
 
     fun setConnectionFilterChip(chip: ConnectionFilterChip) {
         savedStateHandle[KEY_SELECTED_CHIP] = chip.name
-        if (livePaused.value) {
-            refreshFrozenSnapshot()
-        }
     }
 
     fun toggleLiveFeedPaused() {
@@ -121,40 +122,23 @@ class LiveViewModel(
         if (next) {
             refreshFrozenSnapshot()
         } else {
-            frozenConnections.value = emptyList()
+            frozenRawConnections.value = emptyList()
         }
         savedStateHandle[KEY_LIVE_PAUSED] = next
     }
 
     private fun refreshFrozenSnapshot() {
         viewModelScope.launch {
-            val chip = runCatching { ConnectionFilterChip.valueOf(selectedChipName.value) }
-                .getOrDefault(ConnectionFilterChip.ALL)
-            val q = searchQuery.value.trim()
             val snapshot = withContext(Dispatchers.IO) {
-                dao.getRecentConnections(300).filter { c ->
-                    val matchesChip = when (chip) {
-                        ConnectionFilterChip.ALL -> true
-                        ConnectionFilterChip.UPLOADS -> c.bytesSent > 0L || c.remotePort in setOf(80, 443)
-                        ConnectionFilterChip.UNENCRYPTED -> !c.isEncrypted && !c.protocol.equals("DNS", true)
-                        ConnectionFilterChip.BLOCKED -> c.blocked
-                        ConnectionFilterChip.DNS -> c.protocol.equals("DNS", true) || c.remotePort == 53
-                    }
-                    val matchesQuery = q.isEmpty() ||
-                        c.domain.contains(q, ignoreCase = true) ||
-                        c.remoteIp.contains(q, ignoreCase = true) ||
-                        c.appName.contains(q, ignoreCase = true) ||
-                        c.packageName.contains(q, ignoreCase = true)
-                    matchesChip && matchesQuery
-                }
+                dao.getRecentConnections(LIVE_BUFFER_LIMIT)
             }
-            frozenConnections.value = snapshot
+            frozenRawConnections.value = snapshot
         }
     }
 
     fun toggleDomainBlock(uid: Int, domain: String, includeSubdomains: Boolean = true) {
         viewModelScope.launch {
-            val cleanDomain = domain.trim().lowercase()
+            val cleanDomain = domain.trim().lowercase(Locale.ROOT)
             if (cleanDomain.isBlank()) return@launch
             val existing = dao.getDomainRule(uid, cleanDomain)
             if (existing != null && existing.blockTraffic) {
@@ -194,8 +178,9 @@ class LiveViewModel(
         }
     }
 
-    private data class LiveFeedState(
-        val query: String,
+    private data class LiveFilterState(
+        val rawQuery: String,
+        val debouncedQuery: String,
         val chip: ConnectionFilterChip,
         val paused: Boolean,
         val frozen: List<ConnectionEventEntity>,
@@ -205,5 +190,95 @@ class LiveViewModel(
         private const val KEY_SEARCH_QUERY = "live_search_query"
         private const val KEY_SELECTED_CHIP = "live_selected_chip"
         private const val KEY_LIVE_PAUSED = "live_paused"
+        private const val LIVE_BUFFER_LIMIT = 300
+
+        internal fun filterConnections(
+            events: List<ConnectionEventEntity>,
+            chip: ConnectionFilterChip,
+            query: String,
+        ): List<ConnectionEventEntity> {
+            val q = query.trim()
+            return events.filter { c ->
+                val matchesChip = when (chip) {
+                    ConnectionFilterChip.ALL -> true
+                    ConnectionFilterChip.UPLOADS -> c.bytesSent > 0L || c.remotePort in setOf(80, 443)
+                    ConnectionFilterChip.UNENCRYPTED -> !c.isEncrypted && !c.protocol.equals("DNS", true)
+                    ConnectionFilterChip.BLOCKED -> c.blocked
+                    ConnectionFilterChip.DNS -> c.protocol.equals("DNS", true) || c.remotePort == 53
+                }
+                val readableHost = HostDisplayFormatter.formatReadableHost(c.domain, c.remoteIp)
+                val matchesQuery = q.isEmpty() ||
+                    c.domain.contains(q, ignoreCase = true) ||
+                    readableHost.contains(q, ignoreCase = true) ||
+                    c.remoteIp.contains(q, ignoreCase = true) ||
+                    c.appName.contains(q, ignoreCase = true) ||
+                    c.packageName.contains(q, ignoreCase = true)
+                matchesChip && matchesQuery
+            }
+        }
+
+        /**
+         * Collapses repetitive socket events for the same app, destination, protocol, and block state
+         * into clean grouped rows ordered by most recent activity.
+         */
+        internal fun groupConnections(events: List<ConnectionEventEntity>): List<LiveConnectionGroup> {
+            if (events.isEmpty()) return emptyList()
+            val buckets = LinkedHashMap<String, MutableGroupAccumulator>(events.size.coerceAtMost(64))
+            for (event in events) {
+                val displayHost = HostDisplayFormatter.formatReadableHost(event.domain, event.remoteIp)
+                val protocolLabel = HostDisplayFormatter.formatProtocolLabel(
+                    protocol = event.protocol,
+                    port = event.remotePort,
+                    isEncrypted = event.isEncrypted,
+                )
+                val hostKey = event.domain.trim().lowercase(Locale.ROOT)
+                    .ifBlank { event.remoteIp.trim().lowercase(Locale.ROOT) }
+                val groupKey = "${event.uid}|$hostKey|$protocolLabel|${event.blocked}"
+                val acc = buckets[groupKey]
+                if (acc == null) {
+                    buckets[groupKey] = MutableGroupAccumulator(
+                        key = groupKey,
+                        representative = event,
+                        displayHost = displayHost.ifBlank { event.remoteIp },
+                        protocolLabel = protocolLabel,
+                        hitCount = 1,
+                        latestTimestamp = event.timestamp,
+                        totalSent = event.bytesSent,
+                        totalReceived = event.bytesReceived,
+                    )
+                } else {
+                    acc.hitCount += 1
+                    acc.totalSent += event.bytesSent
+                    acc.totalReceived += event.bytesReceived
+                    if (event.timestamp > acc.latestTimestamp) {
+                        acc.latestTimestamp = event.timestamp
+                        acc.representative = event
+                    }
+                }
+            }
+            return buckets.values.map { acc ->
+                LiveConnectionGroup(
+                    key = acc.key,
+                    representative = acc.representative,
+                    displayHost = acc.displayHost,
+                    protocolLabel = acc.protocolLabel,
+                    hitCount = acc.hitCount,
+                    latestTimestamp = acc.latestTimestamp,
+                    totalSent = acc.totalSent,
+                    totalReceived = acc.totalReceived,
+                )
+            }
+        }
+
+        private class MutableGroupAccumulator(
+            val key: String,
+            var representative: ConnectionEventEntity,
+            val displayHost: String,
+            val protocolLabel: String,
+            var hitCount: Int,
+            var latestTimestamp: Long,
+            var totalSent: Long,
+            var totalReceived: Long,
+        )
     }
 }

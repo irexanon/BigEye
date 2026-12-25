@@ -3,6 +3,7 @@ package com.example.privacy
 import com.example.data.local.BigEyeDao
 import com.example.data.local.SecurityAlertEntity
 import com.example.data.local.TrafficFlowEntity
+import com.example.ui.common.HostDisplayFormatter
 import com.example.ui.common.formatBytes
 import java.util.concurrent.ConcurrentHashMap
 
@@ -65,7 +66,7 @@ class AlertsEngine(private val dao: BigEyeDao) {
         timestamp: Long,
     ) {
         if (!isFirstSeenForDomain || existingDomainCount < 3 || domain.isBlank()) return
-        if (isRawIpAddress(domain)) return
+        if (isRawIpAddress(domain) || HostDisplayFormatter.isNoisyInfrastructureHost(domain)) return
         if (OfflineCountryLookup.lookupCode(domain) == "LAN") return
         val perAppKey = "${AlertTypes.NEW_DESTINATION}:app:$uid"
         if (!shouldEmit(perAppKey, timestamp, 6 * 60 * 60_000L)) return
@@ -86,16 +87,7 @@ class AlertsEngine(private val dao: BigEyeDao) {
         }
     }
 
-    internal fun isRawIpAddress(host: String): Boolean {
-        val trimmed = host.trim()
-        if (trimmed.isEmpty()) return true
-        if (trimmed.contains(':')) return true // IPv6 or host:port
-        val parts = trimmed.split('.')
-        if (parts.size == 4 && parts.all { p -> p.isNotEmpty() && p.length <= 3 && p.all { it.isDigit() } }) {
-            return true
-        }
-        return false
-    }
+    internal fun isRawIpAddress(host: String): Boolean = HostDisplayFormatter.isIpAddress(host)
 
     suspend fun evaluateFlow(flow: TrafficFlowEntity, piiMatches: List<PiiMatch>) {
         if (!flow.isEncrypted && flow.bytesSent >= UNENCRYPTED_UPLOAD_THRESHOLD_BYTES && flow.method != "BLOCKED") {

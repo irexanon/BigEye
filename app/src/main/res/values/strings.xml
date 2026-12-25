@@ -261,7 +261,18 @@
     <string name="action_block_domain">Block site</string>
     <string name="action_unblock_domain">Allow</string>
     <string name="empty_domains">This app has not contacted any websites yet.</string>
-    <string name="empty_app_flows">No requests captured yet. Turn on Deep Capture above to read this app\'s HTTPS traffic.</string>
+    <string name="empty_domains_search">No matching websites found for this app.</string>
+    <string name="empty_app_flows">No requests captured yet. Turn on Deep Capture to read this app\'s HTTPS traffic.</string>
+    <string name="empty_app_flows_filtered">All captured requests are certificate-locked. Turn off Hide locked to inspect them.</string>
+    <string name="app_detail_tab_overview">Overview</string>
+    <string name="app_detail_tab_websites">Websites (%1$d)</string>
+    <string name="app_detail_tab_requests">Requests (%1$d)</string>
+    <string name="app_detail_websites_search_hint">Filter websites</string>
+    <string name="app_detail_hide_locked">Hide locked (%1$d)</string>
+    <string name="app_detail_no_chart_yet">No hourly traffic recorded for this app yet.</string>
+    <string name="alert_more_count">+%1$d more • tap Clear to dismiss all</string>
+    <string name="live_grouped_count">×%1$d</string>
+    <string name="apps_no_activity_yet">No network activity yet</string>
 
     <!-- Composer & Breakpoint -->
     <string name="composer_title">Edit &amp; Replay Request</string>

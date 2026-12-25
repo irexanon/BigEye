@@ -299,11 +299,15 @@ fun AppsScreen(
                                 }
                             },
                             supportingContent = {
-                                val bgText = if (row.backgroundBytes > 0L) {
-                                    " • ${stringResource(R.string.label_bg_short, formatBytes(row.backgroundBytes))}"
-                                } else ""
+                                val subtitle = when {
+                                    row.backgroundBytes > 0L ->
+                                        "${stringResource(R.string.label_bg_short, formatBytes(row.backgroundBytes))} • ${row.info.packageName}"
+                                    row.sentBytes == 0L && row.recvBytes == 0L && !isBlocked && !isDeep ->
+                                        stringResource(R.string.apps_no_activity_yet)
+                                    else -> row.info.packageName
+                                }
                                 Text(
-                                    text = "${row.info.packageName}$bgText",
+                                    text = subtitle,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -311,16 +315,20 @@ fun AppsScreen(
                             trailingContent = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(0.dp),
                                 ) {
                                     if (row.sentBytes == 0L && row.recvBytes == 0L) {
                                         Text(
                                             text = "—",
                                             style = RowStatStyle,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                            modifier = Modifier.padding(end = 4.dp),
                                         )
                                     } else {
-                                        Column(horizontalAlignment = Alignment.End) {
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            modifier = Modifier.padding(end = 4.dp),
+                                        ) {
                                             Text(
                                                 text = "↑ ${formatBytes(row.sentBytes)}",
                                                 style = RowStatStyle,
@@ -333,6 +341,20 @@ fun AppsScreen(
                                                 color = MaterialTheme.colorScheme.primary,
                                             )
                                         }
+                                    }
+                                    IconButton(
+                                        onClick = onToggleBlockAction,
+                                        modifier = Modifier.testTag("apps_item_block_${row.info.uid}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Block,
+                                            contentDescription = blockLabel,
+                                            tint = if (isBlocked) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                            },
+                                        )
                                     }
                                     Box {
                                         IconButton(

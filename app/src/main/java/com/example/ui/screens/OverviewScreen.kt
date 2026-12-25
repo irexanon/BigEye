@@ -76,6 +76,7 @@ import com.example.ui.common.SegmentedListItem
 import com.example.ui.common.ShapedIcon
 import com.example.ui.common.SmallBadge
 import com.example.ui.common.WavyCaptureBar
+import com.example.ui.common.HostDisplayFormatter
 import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.common.formatRelativeTime
@@ -333,6 +334,7 @@ fun OverviewContent(
                             item(key = "top_alert") {
                                 SecurityAlertCard(
                                     alert = activeAlerts.first(),
+                                    extraAlertCount = (activeAlerts.size - 1).coerceAtLeast(0),
                                     onOpen = {
                                         val uid = activeAlerts.first().uid
                                         if (uid > 0) onOpenAppDetail(uid) else onOpenInspector()
@@ -474,6 +476,7 @@ fun OverviewContent(
                         item(key = "top_alert") {
                             SecurityAlertCard(
                                 alert = activeAlerts.first(),
+                                extraAlertCount = (activeAlerts.size - 1).coerceAtLeast(0),
                                 onOpen = {
                                     val uid = activeAlerts.first().uid
                                     if (uid > 0) onOpenAppDetail(uid) else onOpenInspector()
@@ -875,7 +878,8 @@ private fun TopAppOverviewRow(
             }
         },
         supportingContent = {
-            val domainSuffix = if (app.lastDomain.isNotBlank()) " • ${app.lastDomain}" else ""
+            val readableHost = HostDisplayFormatter.formatOverviewSubtitleHost(app.lastDomain)
+            val domainSuffix = if (readableHost != null) " • $readableHost" else ""
             Text(
                 text = "${formatRelativeTime(app.lastActiveAt)}$domainSuffix",
                 maxLines = 1,
@@ -923,7 +927,7 @@ private fun StatPillChip(
         modifier = modifier.heightIn(min = 52.dp),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
@@ -936,8 +940,8 @@ private fun StatPillChip(
             )
             Text(
                 text = value,
-                style = TabularStatStyle,
-                fontWeight = FontWeight.SemiBold,
+                style = RowStatStyle,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -949,6 +953,7 @@ private fun StatPillChip(
 @Composable
 private fun SecurityAlertCard(
     alert: SecurityAlertEntity,
+    extraAlertCount: Int = 0,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -990,6 +995,15 @@ private fun SecurityAlertCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (extraAlertCount > 0) {
+                    Text(
+                        text = stringResource(R.string.alert_more_count, extraAlertCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             IconButton(
                 onClick = onDismiss,
