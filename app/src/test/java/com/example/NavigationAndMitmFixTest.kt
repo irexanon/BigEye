@@ -231,14 +231,16 @@ class NavigationAndMitmFixTest {
         assertEquals("HTTP", com.example.ui.common.HostDisplayFormatter.formatProtocolLabel("TCP", 80))
         assertEquals("QUIC", com.example.ui.common.HostDisplayFormatter.formatProtocolLabel("UDP", 443))
         assertEquals("DNS", com.example.ui.common.HostDisplayFormatter.formatProtocolLabel("UDP", 53))
+        assertEquals("STUN", com.example.ui.common.HostDisplayFormatter.formatProtocolLabel("TCP", 3478))
         assertEquals("TCP :8443", com.example.ui.common.HostDisplayFormatter.formatProtocolLabel("TCP", 8443))
 
         assertEquals(null, com.example.ui.common.HostDisplayFormatter.formatOverviewSubtitleHost("142.251.157.7"))
-        assertEquals("Google Servers", com.example.ui.common.HostDisplayFormatter.formatOverviewSubtitleHost("sin11s04-in-f14.1e100.net"))
+        assertEquals("Google", com.example.ui.common.HostDisplayFormatter.formatOverviewSubtitleHost("sin11s04-in-f14.1e100.net"))
         assertEquals("aistudio.google.com", com.example.ui.common.HostDisplayFormatter.formatOverviewSubtitleHost("aistudio.google.com"))
 
         assertTrue(com.example.ui.common.HostDisplayFormatter.isNoisyInfrastructureHost("142.251.154.155"))
         assertTrue(com.example.ui.common.HostDisplayFormatter.isNoisyInfrastructureHost("sin11s04-in-f14.1e100.net"))
+        assertTrue(com.example.ui.common.HostDisplayFormatter.isNoisyInfrastructureHost("lcmcta-am-edge.example.net"))
         assertTrue(com.example.ui.common.HostDisplayFormatter.isNoisyInfrastructureHost("d1234.cloudfront.net"))
         assertFalse(com.example.ui.common.HostDisplayFormatter.isNoisyInfrastructureHost("metrics.example.com"))
     }

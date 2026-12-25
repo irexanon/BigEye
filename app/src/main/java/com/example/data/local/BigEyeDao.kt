@@ -214,6 +214,28 @@ interface BigEyeDao {
     @Query("UPDATE security_alerts SET dismissed = 1 WHERE dismissed = 0 AND alertType = 'NEW_DESTINATION' AND (domain GLOB '[0-9]*.[0-9]*.[0-9]*.[0-9]*' OR domain LIKE '%:%')")
     suspend fun dismissRawIpNewDestinationAlerts()
 
+    @Query(
+        """
+        UPDATE security_alerts SET dismissed = 1
+        WHERE dismissed = 0 AND alertType = 'NEW_DESTINATION' AND (
+            appName LIKE 'UID %'
+            OR domain GLOB '[0-9]*.[0-9]*.[0-9]*.[0-9]*'
+            OR domain LIKE '%:%'
+            OR domain LIKE '%-%-%'
+            OR domain LIKE '%.1e100.net'
+            OR domain LIKE '%.cloudfront.net'
+            OR domain LIKE '%.akamaiedge.net'
+            OR domain LIKE '%.googleapis.com'
+            OR domain LIKE '%.gstatic.com'
+            OR domain LIKE '%.googlevideo.com'
+            OR domain LIKE '%.fbcdn.net'
+            OR domain LIKE '%.tiktokcdn.com'
+            OR domain LIKE '%.whatsapp.net'
+        )
+        """
+    )
+    suspend fun dismissNoisyNewDestinationAlerts()
+
     @Query("DELETE FROM security_alerts")
     suspend fun clearAlerts()
 

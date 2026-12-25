@@ -20,7 +20,7 @@ object HostDisplayFormatter {
     }
 
     /**
-     * Maps opaque reverse-DNS / CDN pool hostnames to a human-readable service name.
+     * Maps opaque reverse-DNS / CDN pool hostnames to a short, human-readable service name.
      * Returns null for normal user-meaningful domains (e.g. aistudio.google.com, api.github.com).
      */
     fun friendlyServiceLabel(host: String): String? {
@@ -30,33 +30,33 @@ object HostDisplayFormatter {
         return when {
             lower.endsWith(".1e100.net") ||
                 lower == "1e100.net" ||
-                lower.endsWith(".bc.googleusercontent.com") -> "Google Servers"
+                lower.endsWith(".bc.googleusercontent.com") -> "Google"
             lower.endsWith(".gvt1.com") ||
                 lower.endsWith(".gvt2.com") ||
                 lower.endsWith(".googlevideo.com") ||
                 lower.endsWith(".ggpht.com") -> "Google Media"
             lower.endsWith(".cloudfront.net") ||
                 lower.endsWith(".compute.amazonaws.com") ||
-                lower.endsWith(".amazonaws.com") -> "Amazon AWS"
+                lower.endsWith(".amazonaws.com") -> "AWS"
             lower.endsWith(".akamaiedge.net") ||
                 lower.endsWith(".akadns.net") ||
                 lower.endsWith(".akamaitechnologies.com") ||
                 lower.endsWith(".edgekey.net") ||
-                lower.endsWith(".edgesuite.net") -> "Akamai CDN"
+                lower.endsWith(".edgesuite.net") -> "Akamai"
             lower.endsWith(".fastly.net") ||
-                lower.endsWith(".fastlylb.net") -> "Fastly CDN"
+                lower.endsWith(".fastlylb.net") -> "Fastly"
             lower.endsWith(".cloudflare-dns.com") ||
                 lower.endsWith(".cloudflareinsights.com") ||
                 lower.endsWith(".cloudflare.net") -> "Cloudflare"
             lower.endsWith(".fbcdn.net") ||
-                lower.endsWith(".fbsbx.com") -> "Meta CDN"
+                lower.endsWith(".fbsbx.com") -> "Meta"
             lower.endsWith(".tiktokcdn.com") ||
                 lower.endsWith(".tiktokv.com") ||
                 lower.endsWith(".byteoversea.com") ||
-                lower.endsWith(".ibytedtos.com") -> "TikTok CDN"
+                lower.endsWith(".ibytedtos.com") -> "TikTok"
             lower.endsWith(".azureedge.net") ||
                 lower.endsWith(".trafficmanager.net") ||
-                lower.endsWith(".msedge.net") -> "Microsoft Cloud"
+                lower.endsWith(".msedge.net") -> "Microsoft"
             else -> null
         }
     }
@@ -88,12 +88,13 @@ object HostDisplayFormatter {
         return when {
             proto == "DNS" || port == 53 -> "DNS"
             port == 853 -> "DoT"
+            port == 3478 || port == 19302 -> "STUN"
             proto == "TCP" && port == 443 -> "HTTPS"
             proto == "TCP" && port == 80 -> "HTTP"
             proto == "UDP" && port == 443 -> "QUIC"
             proto.startsWith("HTTP/2") || proto == "H2" -> if (isEncrypted) "HTTPS" else "HTTP/2"
             proto.startsWith("HTTP/1") -> if (isEncrypted) "HTTPS" else "HTTP"
-            proto == "HTTPS" || proto == "HTTP" || proto == "QUIC" -> proto
+            proto == "HTTPS" || proto == "HTTP" || proto == "QUIC" || proto == "STUN" -> proto
             port > 0 && proto.isNotEmpty() -> "$proto :$port"
             proto.isNotEmpty() -> proto
             isEncrypted -> "HTTPS"
@@ -124,10 +125,10 @@ object HostDisplayFormatter {
         )
         if (noisySuffixes.any { lower.endsWith(it) }) return true
 
-        // Regional edge node hostnames like "lcmcta-ag-i..." or "sin11s04-in-f14.example"
+        // Regional CDN/edge node hostnames like "lcmcta-am-i..." or "sin11s04-in-f14..."
         val firstLabel = lower.substringBefore('.')
         val hyphenParts = firstLabel.split('-')
-        if (hyphenParts.size >= 3 && firstLabel.any { it.isDigit() }) {
+        if (hyphenParts.size >= 3) {
             return true
         }
         return false

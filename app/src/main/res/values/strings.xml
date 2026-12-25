@@ -270,7 +270,7 @@
     <string name="app_detail_websites_search_hint">Filter websites</string>
     <string name="app_detail_hide_locked">Hide locked (%1$d)</string>
     <string name="app_detail_no_chart_yet">No hourly traffic recorded for this app yet.</string>
-    <string name="alert_more_count">+%1$d more • tap Clear to dismiss all</string>
+    <string name="alert_more_count">+%1$d more alerts</string>
     <string name="live_grouped_count">×%1$d</string>
     <string name="apps_no_activity_yet">No network activity yet</string>
 

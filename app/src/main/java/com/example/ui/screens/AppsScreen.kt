@@ -213,7 +213,6 @@ fun AppsScreen(
                 itemsIndexed(rows, key = { _, r -> "${r.info.uid}_${r.info.packageName}" }) { idx, row ->
                     val isBlocked = row.policy?.blockNetwork == true
                     val isDeep = row.policy?.inspectHttps == true
-                    var rowMenuOpen by remember(row.info.uid, row.info.packageName) { mutableStateOf(false) }
                     val blockLabel = if (isBlocked) stringResource(R.string.action_unblock_app)
                     else stringResource(R.string.action_block_app)
                     val deepLabel = if (isDeep) stringResource(R.string.action_stop_deep)
@@ -299,98 +298,66 @@ fun AppsScreen(
                                 }
                             },
                             supportingContent = {
-                                val subtitle = when {
-                                    row.backgroundBytes > 0L ->
-                                        "${stringResource(R.string.label_bg_short, formatBytes(row.backgroundBytes))} • ${row.info.packageName}"
-                                    row.sentBytes == 0L && row.recvBytes == 0L && !isBlocked && !isDeep ->
-                                        stringResource(R.string.apps_no_activity_yet)
-                                    else -> row.info.packageName
+                                if (row.sentBytes == 0L && row.recvBytes == 0L) {
+                                    Text(
+                                        text = stringResource(R.string.apps_no_activity_yet),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text = "↑ ${formatBytes(row.sentBytes)}",
+                                            style = RowStatStyle,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                        Text(
+                                            text = "↓ ${formatBytes(row.recvBytes)}",
+                                            style = RowStatStyle,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                        if (sortMode == AppSortMode.BACKGROUND_BYTES && row.backgroundBytes > 0L) {
+                                            Text(
+                                                text = stringResource(R.string.label_bg_short, formatBytes(row.backgroundBytes)),
+                                                style = RowStatStyle,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
-                                Text(
-                                    text = subtitle,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
                             },
                             trailingContent = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                                androidx.compose.material3.FilledTonalIconButton(
+                                    onClick = onToggleBlockAction,
+                                    colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = if (isBlocked) {
+                                            MaterialTheme.colorScheme.errorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        },
+                                        contentColor = if (isBlocked) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    ),
+                                    modifier = Modifier.testTag("apps_item_block_${row.info.uid}"),
                                 ) {
-                                    if (row.sentBytes == 0L && row.recvBytes == 0L) {
-                                        Text(
-                                            text = "—",
-                                            style = RowStatStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                            modifier = Modifier.padding(end = 4.dp),
-                                        )
-                                    } else {
-                                        Column(
-                                            horizontalAlignment = Alignment.End,
-                                            modifier = Modifier.padding(end = 4.dp),
-                                        ) {
-                                            Text(
-                                                text = "↑ ${formatBytes(row.sentBytes)}",
-                                                style = RowStatStyle,
-                                                color = MaterialTheme.colorScheme.tertiary,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                            Text(
-                                                text = "↓ ${formatBytes(row.recvBytes)}",
-                                                style = RowStatStyle,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = onToggleBlockAction,
-                                        modifier = Modifier.testTag("apps_item_block_${row.info.uid}"),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Block,
-                                            contentDescription = blockLabel,
-                                            tint = if (isBlocked) {
-                                                MaterialTheme.colorScheme.error
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                            },
-                                        )
-                                    }
-                                    Box {
-                                        IconButton(
-                                            onClick = { rowMenuOpen = true },
-                                            modifier = Modifier.testTag("apps_item_menu_${row.info.uid}"),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.MoreVert,
-                                                contentDescription = stringResource(R.string.cd_more_actions),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        if (rowMenuOpen) {
-                                            DropdownMenu(
-                                                expanded = true,
-                                                onDismissRequest = { rowMenuOpen = false },
-                                            ) {
-                                                DropdownMenuItem(
-                                                    text = { Text(blockLabel) },
-                                                    leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
-                                                    onClick = {
-                                                        rowMenuOpen = false
-                                                        onToggleBlockAction()
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text(deepLabel) },
-                                                    leadingIcon = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
-                                                    onClick = {
-                                                        rowMenuOpen = false
-                                                        onToggleDeepAction()
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Outlined.Block,
+                                        contentDescription = blockLabel,
+                                    )
                                 }
                             },
                             modifier = Modifier.testTag("apps_item_${row.info.uid}"),

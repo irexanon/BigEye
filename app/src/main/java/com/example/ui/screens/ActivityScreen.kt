@@ -362,6 +362,9 @@ private fun LiveConnectionGroupRow(
         },
         modifier = modifier,
     ) {
+        val showPlainBadge = !conn.blocked &&
+            !conn.isEncrypted &&
+            group.protocolLabel !in setOf("DNS", "DoT", "STUN", "QUIC", "HTTPS")
         SegmentedListItem(
             index = idx,
             count = count,
@@ -373,74 +376,69 @@ private fun LiveConnectionGroupRow(
                 )
             },
             headline = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = group.displayHost.ifBlank { conn.remoteIp },
-                        style = if (HostDisplayFormatter.isIpAddress(group.displayHost)) {
-                            MonoCodeStyle
-                        } else {
-                            MaterialTheme.typography.titleSmall
-                        },
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (group.hitCount > 1) {
-                        SmallBadge(
-                            text = stringResource(R.string.live_grouped_count, group.hitCount),
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                    if (conn.countryCode.isNotBlank() && conn.countryCode != "LAN") {
-                        SmallBadge(
-                            text = conn.countryCode,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (conn.blocked) {
-                        SmallBadge(
-                            text = stringResource(R.string.badge_blocked),
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    } else if (!conn.isEncrypted && !conn.protocol.equals("DNS", true)) {
-                        SmallBadge(
-                            text = stringResource(R.string.badge_unencrypted),
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                    }
-                }
+                Text(
+                    text = group.displayHost.ifBlank { conn.remoteIp },
+                    style = if (HostDisplayFormatter.isIpAddress(group.displayHost)) {
+                        MonoCodeStyle
+                    } else {
+                        MaterialTheme.typography.titleSmall
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             },
             supportingContent = {
                 val reasonPart = if (conn.blockReason.isNotBlank()) " • ${conn.blockReason}" else ""
-                val bytesPart = if (group.totalSent + group.totalReceived > 0L) {
-                    " • ↑${formatBytes(group.totalSent)} ↓${formatBytes(group.totalReceived)}"
-                } else ""
                 Text(
-                    text = "${conn.appName} • ${group.protocolLabel} • ${formatTimestamp(group.latestTimestamp)}$bytesPart$reasonPart",
+                    text = "${conn.appName} • ${group.protocolLabel}$reasonPart",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             },
             trailingContent = {
-                if (canBlockDomain) {
-                    IconButton(
-                        onClick = { onToggleDomainBlock(conn.uid, targetDomain) },
-                        modifier = Modifier.testTag("live_block_${conn.id}"),
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = formatTimestamp(group.latestTimestamp),
+                        style = RowStatStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = if (isDomainBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
-                            contentDescription = domainActionLabel,
-                            tint = if (isDomainBlocked) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (conn.blocked || isDomainBlocked) {
+                            SmallBadge(
+                                text = stringResource(R.string.badge_blocked),
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        } else if (showPlainBadge) {
+                            SmallBadge(
+                                text = stringResource(R.string.badge_unencrypted),
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
+                        if (conn.countryCode.isNotBlank() && conn.countryCode != "LAN") {
+                            SmallBadge(
+                                text = conn.countryCode,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (group.hitCount > 1) {
+                            SmallBadge(
+                                text = stringResource(R.string.live_grouped_count, group.hitCount),
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
                     }
                 }
             },

@@ -110,6 +110,7 @@ class BigEyeApplication : Application() {
             container.rootShell.setRetentionDays(prefs.retentionDays)
             val cutoffMs = System.currentTimeMillis() - prefs.retentionDays.toLong() * 24L * 60L * 60L * 1000L
             container.dao.pruneOlderThan(cutoffMs)
+            container.dao.dismissNoisyNewDestinationAlerts()
             container.bodyFileStore.pruneOlderThan(cutoffMs)
             container.bodyFileStore.pruneUnreferenced(container.dao.getReferencedBodyFiles().toSet())
 

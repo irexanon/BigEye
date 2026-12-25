@@ -66,6 +66,7 @@ class AlertsEngine(private val dao: BigEyeDao) {
         timestamp: Long,
     ) {
         if (!isFirstSeenForDomain || existingDomainCount < 3 || domain.isBlank()) return
+        if (appName.startsWith("UID ", ignoreCase = true)) return
         if (isRawIpAddress(domain) || HostDisplayFormatter.isNoisyInfrastructureHost(domain)) return
         if (OfflineCountryLookup.lookupCode(domain) == "LAN") return
         val perAppKey = "${AlertTypes.NEW_DESTINATION}:app:$uid"
