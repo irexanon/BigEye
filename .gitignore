@@ -20,7 +20,10 @@ debug.keystore.base64
 .build-outputs/
 .android-preview/
 
-# Local workspace documentation
+# Local workspace files
+metadata.json
+.env.example
+public/
 MY_SKILLS.md
 MY_WORKFLOW.md
 RESTORE_SETUP.md
