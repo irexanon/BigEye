@@ -210,10 +210,10 @@ fun AppsScreen(
                 verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                itemsIndexed(rows, key = { _, r -> r.info.uid }) { idx, row ->
+                itemsIndexed(rows, key = { _, r -> "${r.info.uid}_${r.info.packageName}" }) { idx, row ->
                     val isBlocked = row.policy?.blockNetwork == true
                     val isDeep = row.policy?.inspectHttps == true
-                    var rowMenuOpen by remember(row.info.uid) { mutableStateOf(false) }
+                    var rowMenuOpen by remember(row.info.uid, row.info.packageName) { mutableStateOf(false) }
                     val blockLabel = if (isBlocked) stringResource(R.string.action_unblock_app)
                     else stringResource(R.string.action_block_app)
                     val deepLabel = if (isDeep) stringResource(R.string.action_stop_deep)
@@ -269,11 +269,6 @@ fun AppsScreen(
                                     packageName = row.info.packageName,
                                     appName = row.info.appName,
                                     size = 40.dp,
-                                    modifier = Modifier.sharedElementIfAvailable(
-                                        key = "app_icon_${row.info.uid}",
-                                        sharedTransitionScope = sharedTransitionScope,
-                                        animatedVisibilityScope = animatedVisibilityScope,
-                                    ),
                                 )
                             },
                             headline = {
@@ -285,13 +280,7 @@ fun AppsScreen(
                                         text = row.info.appName,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f, fill = false)
-                                            .sharedElementIfAvailable(
-                                                key = "app_name_${row.info.uid}",
-                                                sharedTransitionScope = sharedTransitionScope,
-                                                animatedVisibilityScope = animatedVisibilityScope,
-                                            ),
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
                                     if (isBlocked) {
                                         SmallBadge(

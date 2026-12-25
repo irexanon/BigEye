@@ -51,8 +51,8 @@ object ProcNetLookup {
         val found = if (isUdp) snap.udpPortToUid[localPort] else snap.tcpPortToUid[localPort]
         if (found != null) return found
 
-        // Cache miss on brand-new ephemeral port: refresh once immediately
-        val refreshed = refreshSocketSnapshot()
+        // Cache miss on brand-new ephemeral port: force an immediate fresh /proc/net scan
+        val refreshed = refreshSocketSnapshot(force = true)
         return (if (isUdp) refreshed.udpPortToUid[localPort] else refreshed.tcpPortToUid[localPort]) ?: -1
     }
 
@@ -67,7 +67,7 @@ object ProcNetLookup {
         // Fallback: inspect cached/fresh live socket table (helps when nf_conntrack is disabled on GKI)
         val sockSnap = getSocketSnapshot()
         sockSnap.tcpPortToRemote[clientPort]?.let { return it }
-        return refreshSocketSnapshot().tcpPortToRemote[clientPort]
+        return refreshSocketSnapshot(force = true).tcpPortToRemote[clientPort]
     }
 
     fun readActiveSockets(): List<ActiveSocket> = getSocketSnapshot().activeSockets
@@ -78,14 +78,14 @@ object ProcNetLookup {
         if (current != null && now - current.capturedAtMs <= SNAPSHOT_TTL_MS) {
             return current
         }
-        return refreshSocketSnapshot()
+        return refreshSocketSnapshot(force = false)
     }
 
-    private fun refreshSocketSnapshot(): SocketSnapshot {
+    private fun refreshSocketSnapshot(force: Boolean = false): SocketSnapshot {
         synchronized(socketLock) {
             val now = System.currentTimeMillis()
             val current = cachedSockets
-            if (current != null && now - current.capturedAtMs <= 25L) {
+            if (!force && current != null && now - current.capturedAtMs <= 25L) {
                 return current
             }
             val tcpPortToUid = HashMap<Int, Int>(128)
@@ -139,17 +139,17 @@ object ProcNetLookup {
         if (locColon <= 0 || remColon <= 0) return
 
         val lPort = locToken.substring(locColon + 1).toIntOrNull(16) ?: return
+        val state = cols[3]
         val uid = cols[7].toIntOrNull() ?: -1
 
-        if (uid >= 0) {
-            if (proto == "UDP") {
-                udpPortToUid.putIfAbsent(lPort, uid)
-            } else {
-                tcpPortToUid.putIfAbsent(lPort, uid)
+        if (uid >= 0 && state != "06") {
+            val targetMap = if (proto == "UDP") udpPortToUid else tcpPortToUid
+            val existing = targetMap[lPort]
+            if (existing == null || (existing < 10000 && uid >= 10000)) {
+                targetMap[lPort] = uid
             }
         }
 
-        val state = cols[3]
         if (state == "0A" || state == "06") return
         val ip = decodeProcIp(remToken.substring(0, remColon), isV6)
         val rPort = remToken.substring(remColon + 1).toIntOrNull(16) ?: 0

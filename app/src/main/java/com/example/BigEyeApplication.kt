@@ -6,7 +6,9 @@ import com.example.data.local.BigEyeDatabase
 import com.example.data.local.BodyFileStore
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.privacy.AlertsEngine
+import com.example.root.CaStatus
 import com.example.root.RootShellController
+import com.example.root.RootStatus
 import com.example.root.SystemCaManager
 import com.example.xposed.XposedScopeMonitor
 import kotlinx.coroutines.CoroutineScope
@@ -38,14 +40,41 @@ class BigEyeContainer(application: Application) {
         .followRedirects(false)
         .build()
 
+    /**
+     * Ensures both System Root CA (for regular Android apps) and Browser User CA (for Chromium/browsers,
+     * keeping isKnownRoot=false so Certificate Transparency & static pins are bypassed) are generated
+     * and installed in Android's trust stores whenever auto-install is enabled.
+     */
+    suspend fun ensureCaReadyForHttpsCapture(): Result<CaStatus> {
+        val prefs = prefsRepo.preferencesFlow.first()
+        val (certPem, _) = caManager.ensureRootCa()
+        caManager.ensureBrowserUserCa()
+        xposedMonitor.syncCaCertPem(certPem)
+        val hasRoot = rootShell.rootStatus.value == RootStatus.GRANTED || rootShell.checkRootAccess()
+        if (!hasRoot) {
+            return Result.success(caManager.caStatus.value)
+        }
+        val current = caManager.refreshStatus()
+        if (prefs.autoInstallCa && (!current.isReadyForMitm || !current.installedInUserStore)) {
+            return caManager.installToSystemTrustStore(prefs.bootCaScriptEnabled)
+        }
+        return Result.success(current)
+    }
+
     suspend fun syncDaemonIfRunning() {
         val prefs = prefsRepo.preferencesFlow.first()
+        val (certPem, keyPem) = caManager.ensureRootCa()
+        val (browserCertPem, browserKeyPem) = caManager.ensureBrowserUserCa()
         rootShell.syncPolicyAndRules(
             proxyPort = prefs.proxyPort,
             dnsPort = prefs.dnsPort,
             globalCaptureAll = prefs.globalCaptureAll,
             interceptDnsForAll = prefs.passiveDnsMonitor,
+            caCertPem = certPem,
+            caKeyPem = keyPem,
             pcapEnabled = prefs.pcapCaptureEnabled,
+            browserCaCertPem = browserCertPem,
+            browserCaKeyPem = browserKeyPem,
         )
     }
 
@@ -85,6 +114,7 @@ class BigEyeApplication : Application() {
             container.bodyFileStore.pruneUnreferenced(container.dao.getReferencedBodyFiles().toSet())
 
             val (certPem, _) = container.caManager.ensureRootCa()
+            container.caManager.ensureBrowserUserCa()
             container.xposedMonitor.syncCaCertPem(certPem)
             if (container.rootShell.checkRootAccess()) {
                 container.caManager.refreshStatus()

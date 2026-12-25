@@ -70,6 +70,7 @@ class NettyMitmServer(
     private val dnsRelay: DnsRelayServer,
     private val onFlowCaptured: (DaemonEvent.FlowCaptured) -> Unit,
     private val onConnectionObserved: (DaemonEvent.ConnectionObserved) -> Unit = {},
+    @Volatile private var browserCertManager: DynamicCertManager? = null,
 ) {
     private val bossGroup = NioEventLoopGroup(1)
     private val workerGroup = NioEventLoopGroup(4)
@@ -83,6 +84,9 @@ class NettyMitmServer(
 
     @Volatile
     private var blockedDomains: List<DaemonDomainBlock> = emptyList()
+
+    @Volatile
+    private var browserUids: Set<Int> = emptySet()
 
     private val relayThreadCounter = AtomicInteger(1)
     private val relayExecutor = ThreadPoolExecutor(
@@ -121,6 +125,17 @@ class NettyMitmServer(
         }
     }
 
+    fun updateBrowserCertManager(manager: DynamicCertManager?) {
+        browserCertManager = manager
+        synchronized(sslContextCacheLock) {
+            sslContextCache.clear()
+        }
+    }
+
+    fun updateBrowserUids(uids: Set<Int>) {
+        browserUids = uids
+    }
+
     fun updateBlockedDomains(rules: List<DaemonDomainBlock>) {
         blockedDomains = rules
     }
@@ -143,7 +158,8 @@ class NettyMitmServer(
                     ch.pipeline().addLast(
                         "detect",
                         ProtocolDetectDecoder(
-                            uid = uid,
+                            initialUid = uid,
+                            remotePort = remotePort,
                             origHost = origDest?.first,
                             origPort = origDest?.second ?: 443,
                         ),
@@ -184,12 +200,20 @@ class NettyMitmServer(
     }
 
     private inner class ProtocolDetectDecoder(
-        private val uid: Int,
+        private val initialUid: Int,
+        private val remotePort: Int,
         private val origHost: String?,
         private val origPort: Int,
     ) : ByteToMessageDecoder() {
         override fun decode(ctx: ChannelHandlerContext, input: ByteBuf, out: MutableList<Any>) {
             if (input.readableBytes() < 3) return
+            val uid = if (initialUid >= 0) {
+                initialUid
+            } else if (remotePort > 0) {
+                ProcNetLookup.findUidForLocalPort(remotePort, isUdp = false)
+            } else {
+                -1
+            }
             val b0 = input.getByte(input.readerIndex()).toInt() and 0xFF
             val b1 = input.getByte(input.readerIndex() + 1).toInt() and 0xFF
             val isTlsClientHello = (b0 == 0x16 && b1 == 0x03)
@@ -218,7 +242,7 @@ class NettyMitmServer(
                         )
                         throw IllegalStateException("Domain $targetHost blocked by BigEye rule (SNI)")
                     }
-                    getOrBuildSslContext(targetHost)
+                    getOrBuildSslContext(uid, targetHost)
                 }
                 pipeline.addLast("sni", SniHandler(sniMapping))
                 pipeline.addLast("tlsObserver", TlsHandshakeObserver(uid, { resolvedSniHost ?: origHost }, origHost ?: "", origPort))
@@ -233,12 +257,18 @@ class NettyMitmServer(
         }
     }
 
-    private fun getOrBuildSslContext(targetHost: String): SslContext {
+    internal fun shouldUseBrowserCa(uid: Int): Boolean = browserCertManager != null && uid in browserUids
+
+    private fun getOrBuildSslContext(uid: Int, targetHost: String): SslContext {
         val cleanHost = DynamicCertManager.sanitizeHostForCert(targetHost)
-        sslContextCache[cleanHost]?.let { return it }
+        val activeBrowserCa = browserCertManager
+        val useBrowserCa = shouldUseBrowserCa(uid)
+        val cacheKey = if (useBrowserCa) "usr:$cleanHost" else "sys:$cleanHost"
+        sslContextCache[cacheKey]?.let { return it }
         synchronized(sslContextCacheLock) {
-            sslContextCache[cleanHost]?.let { return it }
-            val (leafKey, leafChain) = certManager.getOrCreateLeaf(cleanHost)
+            sslContextCache[cacheKey]?.let { return it }
+            val activeManager = if (useBrowserCa && activeBrowserCa != null) activeBrowserCa else certManager
+            val (leafKey, leafChain) = activeManager.getOrCreateLeaf(cleanHost)
             val built = SslContextBuilder.forServer(leafKey, *leafChain)
                 .sslProvider(SslProvider.JDK)
                 .applicationProtocolConfig(
@@ -251,7 +281,7 @@ class NettyMitmServer(
                     )
                 )
                 .build()
-            sslContextCache[cleanHost] = built
+            sslContextCache[cacheKey] = built
             return built
         }
     }

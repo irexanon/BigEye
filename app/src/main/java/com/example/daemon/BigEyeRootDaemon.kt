@@ -47,6 +47,12 @@ object BigEyeRootDaemon {
     @Volatile
     private var nflogSupportedCache: Boolean? = null
 
+    @Volatile
+    private var lastAppliedCaCertPem: String = ""
+
+    @Volatile
+    private var lastAppliedBrowserCaCertPem: String = ""
+
     @JvmStatic
     fun main(args: Array<String>) {
         var socketName = DaemonProtocolVersion.UNIX_SOCKET_NAME
@@ -54,6 +60,8 @@ object BigEyeRootDaemon {
         var dnsPort = 18853
         var certPem = ""
         var keyPem = ""
+        var browserCertPem = ""
+        var browserKeyPem = ""
 
         for (arg in args) {
             when {
@@ -67,14 +75,31 @@ object BigEyeRootDaemon {
                 arg.startsWith("--ca-key-file=") -> keyPem = runCatching {
                     File(arg.removePrefix("--ca-key-file=")).readText()
                 }.getOrDefault("")
+                arg.startsWith("--browser-ca-cert-file=") -> browserCertPem = runCatching {
+                    File(arg.removePrefix("--browser-ca-cert-file=")).readText()
+                }.getOrDefault("")
+                arg.startsWith("--browser-ca-key-file=") -> browserKeyPem = runCatching {
+                    File(arg.removePrefix("--browser-ca-key-file=")).readText()
+                }.getOrDefault("")
             }
         }
 
         val certManager = if (certPem.isNotBlank() && keyPem.isNotBlank()) {
+            lastAppliedCaCertPem = certPem
             DynamicCertManager.fromPem(certPem, keyPem)
         } else {
             val (c, k) = DynamicCertManager.generateRootCa()
+            lastAppliedCaCertPem = c
             DynamicCertManager.fromPem(c, k)
+        }
+        val browserCertManager = if (browserCertPem.isNotBlank() && browserKeyPem.isNotBlank()) {
+            runCatching {
+                DynamicCertManager.fromPem(browserCertPem, browserKeyPem).also {
+                    lastAppliedBrowserCaCertPem = browserCertPem
+                }
+            }.getOrNull()
+        } else {
+            null
         }
 
         val ruleEngine = MitmRuleEngine(json) { bpEvent ->
@@ -114,6 +139,7 @@ object BigEyeRootDaemon {
             dnsRelay = dnsRelay,
             onFlowCaptured = { flow -> broadcast(flow) },
             onConnectionObserved = { conn -> broadcast(conn) },
+            browserCertManager = browserCertManager,
         )
 
         val statsCollector = NetStatsCollector(
@@ -226,11 +252,27 @@ object BigEyeRootDaemon {
                             }
                         )
                         mitmServer.updateBlockedDomains(cmd.config.blockedDomains)
-                        if (cmd.config.caCertPem.isNotBlank() && cmd.config.caKeyPem.isNotBlank()) {
+                        mitmServer.updateBrowserUids(cmd.config.browserUids)
+                        if (cmd.config.caCertPem.isNotBlank() &&
+                            cmd.config.caKeyPem.isNotBlank() &&
+                            cmd.config.caCertPem != lastAppliedCaCertPem
+                        ) {
                             runCatching {
                                 mitmServer.updateCertManager(
                                     DynamicCertManager.fromPem(cmd.config.caCertPem, cmd.config.caKeyPem)
                                 )
+                                lastAppliedCaCertPem = cmd.config.caCertPem
+                            }
+                        }
+                        if (cmd.config.browserCaCertPem.isNotBlank() &&
+                            cmd.config.browserCaKeyPem.isNotBlank() &&
+                            cmd.config.browserCaCertPem != lastAppliedBrowserCaCertPem
+                        ) {
+                            runCatching {
+                                mitmServer.updateBrowserCertManager(
+                                    DynamicCertManager.fromPem(cmd.config.browserCaCertPem, cmd.config.browserCaKeyPem)
+                                )
+                                lastAppliedBrowserCaCertPem = cmd.config.browserCaCertPem
                             }
                         }
                         syncPcapCapture(

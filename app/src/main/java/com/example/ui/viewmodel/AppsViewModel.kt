@@ -7,6 +7,7 @@ import com.example.BigEyeContainer
 import com.example.R
 import com.example.data.local.AppInspectionPolicyEntity
 import com.example.data.prefs.FeatureGuideId
+import com.example.root.BrowserPackageMatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -170,17 +171,26 @@ class AppsViewModel(
                 (current ?: AppInspectionPolicyEntity(uid = uid, packageName = packageName))
                     .copy(inspectHttps = nextInspect, updatedAt = System.currentTimeMillis())
             )
+            if (nextInspect) {
+                container.ensureCaReadyForHttpsCapture()
+            }
+            val ca = caManager.caStatus.value
             val xp = xposedMonitor.status.value
-            val trustReady = caManager.caStatus.value.isReadyForMitm ||
-                (xp.isServiceBound && xp.caSyncedToLsposed && xp.scopedPackages.isNotEmpty())
+            val isBrowser = BrowserPackageMatcher.isUserCaBrowserPackage(packageName)
+            val trustReady = if (isBrowser) {
+                ca.installedInUserStore
+            } else {
+                ca.isReadyForMitm ||
+                    (xp.isServiceBound && xp.caSyncedToLsposed && xp.scopedPackages.isNotEmpty())
+            }
             val msgRes = when {
-                nextInspect && !trustReady && xp.isServiceBound -> R.string.banner_deep_on_need_lsposed
+                nextInspect && !trustReady && !isBrowser && xp.isServiceBound -> R.string.banner_deep_on_need_lsposed
                 nextInspect && !trustReady -> R.string.banner_deep_on_need_ca
                 nextInspect -> R.string.banner_deep_on_ready
                 else -> R.string.banner_deep_off
             }
-            container.postBanner(msgRes, packageName)
             container.syncDaemonIfRunning()
+            container.postBanner(msgRes, packageName)
         }
     }
 

@@ -168,12 +168,11 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
             } else {
                 val prefs = preferencesFlow.value
                 val (certPem, keyPem) = caManager.ensureRootCa()
-                val syncedToLsposed = xposedMonitor.syncCaCertPem(certPem)
-                val xp = xposedMonitor.status.value
-                val safeLsposedReady = xp.isServiceBound && syncedToLsposed && xp.scopedPackages.isNotEmpty()
+                val (browserCertPem, browserKeyPem) = caManager.ensureBrowserUserCa()
+                xposedMonitor.syncCaCertPem(certPem)
                 val needsHttpsCa = prefs.globalCaptureAll || dao.getAllPolicies().any { it.inspectHttps }
-                if (needsHttpsCa && prefs.autoInstallCa && !caManager.caStatus.value.isReadyForMitm && !safeLsposedReady) {
-                    val caRes = caManager.installToSystemTrustStore(prefs.bootCaScriptEnabled)
+                if (needsHttpsCa) {
+                    val caRes = container.ensureCaReadyForHttpsCapture()
                     if (caRes.isFailure) {
                         val reason = caRes.exceptionOrNull()?.message
                             ?: container.getString(R.string.banner_unknown_error)
@@ -188,6 +187,8 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
                     caCertPem = certPem,
                     caKeyPem = keyPem,
                     pcapEnabled = prefs.pcapCaptureEnabled,
+                    browserCaCertPem = browserCertPem,
+                    browserCaKeyPem = browserKeyPem,
                 )
                 result.onSuccess {
                     container.postBanner(
@@ -205,7 +206,8 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
     fun restoreNetworkPanic() {
         viewModelScope.launch {
             val hash = caManager.caStatus.value.hashFilename
-            val res = rootShell.restoreNetworkPanic(hash)
+            val browserHash = caManager.caStatus.value.browserHashFilename.ifBlank { null }
+            val res = rootShell.restoreNetworkPanic(hash, browserHash)
             prefsRepo.setBootDaemonEnabled(false)
             prefsRepo.setBootCaScriptEnabled(false)
             caManager.refreshStatus()
@@ -257,6 +259,9 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
         viewModelScope.launch {
             val res = caManager.installToSystemTrustStore(bootScript)
             prefsRepo.setBootCaScriptEnabled(bootScript)
+            if (res.isSuccess) {
+                container.syncDaemonIfRunning()
+            }
             container.statusBanner.value = res.fold(
                 onSuccess = { it.lastMessage.ifBlank { container.getString(R.string.banner_ca_installed) } },
                 onFailure = { it.message ?: container.getString(R.string.banner_ca_install_failed) },

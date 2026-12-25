@@ -95,46 +95,70 @@ fun BigEyeTheme(
 
 fun extractAppSeedColor(drawable: Drawable?): Color? {
     if (drawable == null) return null
-    val bmp = runCatching {
-        if (drawable is BitmapDrawable && drawable.bitmap != null) {
-            Bitmap.createScaledBitmap(drawable.bitmap, 24, 24, true)
+    return runCatching {
+        val safeDrawable = drawable.constantState?.newDrawable()?.mutate() ?: drawable.mutate()
+        val bmp = if (safeDrawable is BitmapDrawable && safeDrawable.bitmap != null && !safeDrawable.bitmap.isRecycled) {
+            val src = safeDrawable.bitmap
+            val softwareSrc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && src.config == Bitmap.Config.HARDWARE) {
+                src.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                src
+            }
+            if (softwareSrc == null) {
+                null
+            } else {
+                val scaled = Bitmap.createScaledBitmap(softwareSrc, 24, 24, true)
+                if (softwareSrc !== src && softwareSrc !== scaled) {
+                    softwareSrc.recycle()
+                }
+                scaled
+            }
         } else {
             val created = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(created)
-            drawable.setBounds(0, 0, canvas.width, canvas.height)
-            drawable.draw(canvas)
+            safeDrawable.setBounds(0, 0, canvas.width, canvas.height)
+            safeDrawable.draw(canvas)
             created
-        }
-    }.getOrNull() ?: return null
+        } ?: return@runCatching null
 
-    var rSum = 0L
-    var gSum = 0L
-    var bSum = 0L
-    var weightSum = 0L
-    val hsl = FloatArray(3)
+        try {
+            var rSum = 0L
+            var gSum = 0L
+            var bSum = 0L
+            var weightSum = 0L
+            val hsl = FloatArray(3)
 
-    for (y in 0 until bmp.height) {
-        for (x in 0 until bmp.width) {
-            val px = bmp.getPixel(x, y)
-            val alpha = (px ushr 24) and 0xFF
-            if (alpha < 128) continue
-            ColorUtils.colorToHSL(px, hsl)
-            val sat = hsl[1]
-            val lum = hsl[2]
-            if (sat < 0.18f || lum < 0.12f || lum > 0.90f) continue
-            val weight = ((sat * 100f).toLong()).coerceAtLeast(1L)
-            rSum += ((px ushr 16) and 0xFF) * weight
-            gSum += ((px ushr 8) and 0xFF) * weight
-            bSum += (px and 0xFF) * weight
-            weightSum += weight
+            for (y in 0 until bmp.height) {
+                for (x in 0 until bmp.width) {
+                    val px = bmp.getPixel(x, y)
+                    val alpha = (px ushr 24) and 0xFF
+                    if (alpha < 128) continue
+                    ColorUtils.colorToHSL(px, hsl)
+                    val sat = hsl[1]
+                    val lum = hsl[2]
+                    if (sat < 0.18f || lum < 0.12f || lum > 0.90f) continue
+                    val weight = ((sat * 100f).toLong()).coerceAtLeast(1L)
+                    rSum += ((px ushr 16) and 0xFF) * weight
+                    gSum += ((px ushr 8) and 0xFF) * weight
+                    bSum += (px and 0xFF) * weight
+                    weightSum += weight
+                }
+            }
+            if (weightSum == 0L) {
+                null
+            } else {
+                val argb = (0xFF shl 24) or
+                    (((rSum / weightSum).toInt().coerceIn(0, 255)) shl 16) or
+                    (((gSum / weightSum).toInt().coerceIn(0, 255)) shl 8) or
+                    ((bSum / weightSum).toInt().coerceIn(0, 255))
+                Color(argb)
+            }
+        } finally {
+            if (!bmp.isRecycled && (safeDrawable !is BitmapDrawable || bmp !== safeDrawable.bitmap)) {
+                bmp.recycle()
+            }
         }
-    }
-    if (weightSum == 0L) return null
-    val argb = (0xFF shl 24) or
-        (((rSum / weightSum).toInt().coerceIn(0, 255)) shl 16) or
-        (((gSum / weightSum).toInt().coerceIn(0, 255)) shl 8) or
-        ((bSum / weightSum).toInt().coerceIn(0, 255))
-    return Color(argb)
+    }.getOrNull()
 }
 
 @Composable
@@ -143,61 +167,76 @@ fun BigEyeSeededTheme(
     content: @Composable () -> Unit,
 ) {
     val base = MaterialTheme.colorScheme
-    if (seedColor == null) {
-        content()
-        return
-    }
     val isDark = base.surface.luminance() < 0.4f
-    val hsl = remember(seedColor) {
-        FloatArray(3).also { ColorUtils.colorToHSL(seedColor.toArgb(), it) }
-    }
-    val targetPrimary = remember(hsl, isDark) {
-        val adj = hsl.copyOf()
-        adj[1] = adj[1].coerceIn(0.38f, 0.72f)
-        adj[2] = if (isDark) 0.74f else 0.34f
-        Color(ColorUtils.HSLToColor(adj))
-    }
-    val targetOnPrimary = remember(targetPrimary) {
-        val darkInk = Color(ColorUtils.blendARGB(targetPrimary.toArgb(), android.graphics.Color.BLACK, 0.86f))
-        val lightInk = Color.White
-        val contrastDark = ColorUtils.calculateContrast(darkInk.toArgb(), targetPrimary.toArgb())
-        val contrastLight = ColorUtils.calculateContrast(lightInk.toArgb(), targetPrimary.toArgb())
-        if (contrastDark >= contrastLight) darkInk else lightInk
-    }
-    val targetPrimaryContainer = remember(hsl, isDark) {
-        val adj = hsl.copyOf()
-        adj[1] = adj[1].coerceIn(0.30f, 0.58f)
-        adj[2] = if (isDark) 0.22f else 0.88f
-        Color(ColorUtils.HSLToColor(adj))
-    }
-    val targetOnPrimaryContainer = remember(targetPrimaryContainer, hsl, isDark) {
-        val adj = hsl.copyOf()
-        adj[1] = adj[1].coerceIn(0.35f, 0.70f)
-        adj[2] = if (isDark) 0.90f else 0.14f
-        val candidate = Color(ColorUtils.HSLToColor(adj))
-        if (ColorUtils.calculateContrast(candidate.toArgb(), targetPrimaryContainer.toArgb()) >= 4.5) {
-            candidate
-        } else if (isDark) {
-            Color.White
+
+    val seededColors = remember(seedColor, isDark, base) {
+        if (seedColor == null) {
+            null
         } else {
-            Color(ColorUtils.blendARGB(targetPrimaryContainer.toArgb(), android.graphics.Color.BLACK, 0.88f))
+            val hsl = FloatArray(3).also { ColorUtils.colorToHSL(seedColor.toArgb(), it) }
+            val primary = Color(
+                ColorUtils.HSLToColor(
+                    hsl.copyOf().apply {
+                        this[1] = this[1].coerceIn(0.38f, 0.72f)
+                        this[2] = if (isDark) 0.74f else 0.34f
+                    }
+                )
+            )
+            val darkInk = Color(ColorUtils.blendARGB(primary.toArgb(), android.graphics.Color.BLACK, 0.86f))
+            val lightInk = Color.White
+            val onPrimary = if (
+                ColorUtils.calculateContrast(darkInk.toArgb(), primary.toArgb()) >=
+                ColorUtils.calculateContrast(lightInk.toArgb(), primary.toArgb())
+            ) darkInk else lightInk
+
+            val primaryContainer = Color(
+                ColorUtils.HSLToColor(
+                    hsl.copyOf().apply {
+                        this[1] = this[1].coerceIn(0.30f, 0.58f)
+                        this[2] = if (isDark) 0.22f else 0.88f
+                    }
+                )
+            )
+            val candidateOnContainer = Color(
+                ColorUtils.HSLToColor(
+                    hsl.copyOf().apply {
+                        this[1] = this[1].coerceIn(0.35f, 0.70f)
+                        this[2] = if (isDark) 0.90f else 0.14f
+                    }
+                )
+            )
+            val onPrimaryContainer = if (
+                ColorUtils.calculateContrast(candidateOnContainer.toArgb(), primaryContainer.toArgb()) >= 4.5
+            ) {
+                candidateOnContainer
+            } else if (isDark) {
+                Color.White
+            } else {
+                Color(ColorUtils.blendARGB(primaryContainer.toArgb(), android.graphics.Color.BLACK, 0.88f))
+            }
+
+            val secondary = Color(
+                ColorUtils.HSLToColor(
+                    hsl.copyOf().apply {
+                        this[0] = (this[0] + 32f) % 360f
+                        this[1] = this[1].coerceIn(0.28f, 0.58f)
+                        this[2] = if (isDark) 0.70f else 0.38f
+                    }
+                )
+            )
+            arrayOf(primary, onPrimary, primaryContainer, onPrimaryContainer, secondary)
         }
     }
-    val targetSecondary = remember(hsl, isDark) {
-        val adj = hsl.copyOf()
-        adj[0] = (adj[0] + 32f) % 360f
-        adj[1] = adj[1].coerceIn(0.28f, 0.58f)
-        adj[2] = if (isDark) 0.70f else 0.38f
-        Color(ColorUtils.HSLToColor(adj))
-    }
 
-    val spec = spring<Color>(stiffness = Spring.StiffnessMediumLow)
+    val spec = remember {
+        spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+    }
     val animatedScheme: ColorScheme = base.copy(
-        primary = animateColorAsState(targetPrimary, spec, label = "seedPrimary").value,
-        onPrimary = animateColorAsState(targetOnPrimary, spec, label = "seedOnPrimary").value,
-        primaryContainer = animateColorAsState(targetPrimaryContainer, spec, label = "seedContainer").value,
-        onPrimaryContainer = animateColorAsState(targetOnPrimaryContainer, spec, label = "seedOnContainer").value,
-        secondary = animateColorAsState(targetSecondary, spec, label = "seedSecondary").value,
+        primary = animateColorAsState(seededColors?.get(0) ?: base.primary, spec, label = "seedPrimary").value,
+        onPrimary = animateColorAsState(seededColors?.get(1) ?: base.onPrimary, spec, label = "seedOnPrimary").value,
+        primaryContainer = animateColorAsState(seededColors?.get(2) ?: base.primaryContainer, spec, label = "seedContainer").value,
+        onPrimaryContainer = animateColorAsState(seededColors?.get(3) ?: base.onPrimaryContainer, spec, label = "seedOnContainer").value,
+        secondary = animateColorAsState(seededColors?.get(4) ?: base.secondary, spec, label = "seedSecondary").value,
     )
 
     MaterialTheme(

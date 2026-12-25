@@ -144,6 +144,9 @@ class InspectorViewModel(
     fun toggleGlobalCaptureAll(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setGlobalCaptureAll(enabled)
+            if (enabled) {
+                container.ensureCaReadyForHttpsCapture()
+            }
             container.syncDaemonIfRunning()
         }
     }
@@ -195,6 +198,9 @@ class InspectorViewModel(
         viewModelScope.launch {
             val res = caManager.installToSystemTrustStore(bootScript)
             prefsRepo.setBootCaScriptEnabled(bootScript)
+            if (res.isSuccess) {
+                container.syncDaemonIfRunning()
+            }
             container.statusBanner.value = res.fold(
                 onSuccess = { it.lastMessage.ifBlank { container.getString(R.string.banner_ca_installed) } },
                 onFailure = { it.message ?: container.getString(R.string.banner_ca_install_failed) },
@@ -205,6 +211,7 @@ class InspectorViewModel(
     fun regenerateRootCa() {
         viewModelScope.launch {
             val (cert, key) = caManager.regenerateRootCa()
+            val (browserCert, browserKey) = caManager.ensureBrowserUserCa()
             val synced = xposedMonitor.syncCaCertPem(cert)
             val prefs = prefsRepo.preferencesFlow.first()
             if (rootShell.daemonState.value.running) {
@@ -216,6 +223,8 @@ class InspectorViewModel(
                     caCertPem = cert,
                     caKeyPem = key,
                     pcapEnabled = prefs.pcapCaptureEnabled,
+                    browserCaCertPem = browserCert,
+                    browserCaKeyPem = browserKey,
                 )
             }
             container.postBanner(

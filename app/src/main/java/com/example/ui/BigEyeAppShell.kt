@@ -352,11 +352,9 @@ fun BigEyeAppShell(
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    SharedTransitionLayout {
-                        val sharedScope = this@SharedTransitionLayout
-                        NavHost(
-                            navController = navController,
-                            startDestination = OverviewRoute,
+                    NavHost(
+                        navController = navController,
+                        startDestination = OverviewRoute,
                             enterTransition = {
                                 val targetTop = targetState.destination.hasRoute<OverviewRoute>() ||
                                     targetState.destination.hasRoute<AppsRoute>() ||
@@ -416,8 +414,6 @@ fun BigEyeAppShell(
                                     onOpenRules = { navController.navigate(RulesRoute) },
                                     onOpenSetup = { navController.navigate(SetupRoute) },
                                     onOpenSettings = { navController.navigate(SettingsRoute) },
-                                    sharedTransitionScope = sharedScope,
-                                    animatedVisibilityScope = this@composable,
                                 )
                             }
                             composable<AppsRoute> {
@@ -469,8 +465,6 @@ fun BigEyeAppShell(
                                         onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
                                         onOpenSettings = { navController.navigate(SettingsRoute) },
                                         onOpenSetup = { navController.navigate(SetupRoute) },
-                                        sharedTransitionScope = sharedScope,
-                                        animatedVisibilityScope = this@composable,
                                     )
                                 }
                             }
@@ -482,8 +476,6 @@ fun BigEyeAppShell(
                                     onBack = { navController.popBackStack() },
                                     onOpenFlow = { flowId -> navController.navigate(FlowDetailRoute(flowId)) },
                                     onOpenSetup = { navController.navigate(SetupRoute) },
-                                    sharedTransitionScope = sharedScope,
-                                    animatedVisibilityScope = this@composable,
                                 )
                             }
                             composable<ActivityRoute> {
@@ -535,8 +527,6 @@ fun BigEyeAppShell(
                                         onToggleRootEngine = shellViewModel::toggleRootEngine,
                                         onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
                                         onOpenSettings = { navController.navigate(SettingsRoute) },
-                                        sharedTransitionScope = sharedScope,
-                                        animatedVisibilityScope = this@composable,
                                     )
                                 }
                             }
@@ -631,7 +621,6 @@ fun BigEyeAppShell(
                                 )
                             }
                         }
-                    }
                 }
             }
         }

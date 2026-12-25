@@ -193,21 +193,11 @@ fun AppDetailScreen(
                             packageName = appInfo?.packageName ?: "",
                             appName = appInfo?.appName ?: "U",
                             size = 42.dp,
-                            modifier = Modifier.sharedElementIfAvailable(
-                                key = "app_icon_$uid",
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                            ),
                         )
                         Text(
                             text = appInfo?.appName ?: "UID $uid",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.sharedElementIfAvailable(
-                                key = "app_name_$uid",
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                            ),
                         )
                     }
                 },

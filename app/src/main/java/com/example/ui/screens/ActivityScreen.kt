@@ -405,11 +405,6 @@ private fun ConnectionEventRow(
                     packageName = conn.packageName,
                     appName = conn.appName,
                     size = 38.dp,
-                    modifier = Modifier.sharedElementIfAvailable(
-                        key = "app_icon_${conn.uid}",
-                        sharedTransitionScope = sharedTransitionScope,
-                        animatedVisibilityScope = animatedVisibilityScope,
-                    ),
                 )
             },
             headline = {

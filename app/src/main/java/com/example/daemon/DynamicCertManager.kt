@@ -55,8 +55,8 @@ class DynamicCertManager(
         synchronized(leafLock) {
             leafCache[cleanHost]?.let { return it }
             val now = System.currentTimeMillis()
-            val notBefore = Date(now - 24L * 60L * 60L * 1000L)
-            val notAfter = Date(now + 365L * 24L * 60L * 60L * 1000L)
+            val notBefore = Date(now - 60L * 60L * 1000L)
+            val notAfter = Date(now + 90L * 24L * 60L * 60L * 1000L)
             val serial = nextPositiveSerial()
             val issuer = X500Name.getInstance(caCert.subjectX500Principal.encoded)
             val subject = X500NameBuilder(BCStyle.INSTANCE)

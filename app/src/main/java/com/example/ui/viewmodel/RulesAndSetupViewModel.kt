@@ -142,6 +142,9 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
         viewModelScope.launch {
             val res = caManager.installToSystemTrustStore(bootScript)
             prefsRepo.setBootCaScriptEnabled(bootScript)
+            if (res.isSuccess) {
+                container.syncDaemonIfRunning()
+            }
             container.statusBanner.value = res.fold(
                 onSuccess = { it.lastMessage.ifBlank { container.getString(R.string.banner_ca_installed) } },
                 onFailure = { it.message ?: container.getString(R.string.banner_ca_install_failed) },
@@ -161,6 +164,7 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
     fun regenerateRootCa() {
         viewModelScope.launch {
             val (cert, key) = caManager.regenerateRootCa()
+            val (browserCert, browserKey) = caManager.ensureBrowserUserCa()
             val synced = xposedMonitor.syncCaCertPem(cert)
             val prefs = prefsRepo.preferencesFlow.first()
             if (rootShell.daemonState.value.running) {
@@ -172,6 +176,8 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
                     caCertPem = cert,
                     caKeyPem = key,
                     pcapEnabled = prefs.pcapCaptureEnabled,
+                    browserCaCertPem = browserCert,
+                    browserCaKeyPem = browserKey,
                 )
             }
             container.postBanner(
@@ -317,7 +323,7 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
                         appendLine("Daemon running: ${daemon.running} (pid=${daemon.pid}, proto=v${daemon.protocolVersion})")
                         appendLine("IPv6 loopback bound: ${daemon.ipv6Bound}")
                         appendLine("PCAP mode: ${daemon.pcapMode}")
-                        appendLine("CA hash: ${ca.hashFilename} | APEX=${ca.installedInApex} | Zygote=${ca.trustedInZygote}")
+                        appendLine("CA hash: ${ca.hashFilename} | APEX=${ca.installedInApex} | Zygote=${ca.trustedInZygote} | BrowserUserCA=${ca.installedInUserStore} (${ca.browserHashFilename})")
                         appendLine("LSPosed bound: ${xp.isServiceBound} | scope=${xp.scopedPackages.size}")
                         appendLine()
                         appendLine(rootShell.fetchIptablesDiagnostics())

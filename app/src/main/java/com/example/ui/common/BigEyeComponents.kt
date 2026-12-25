@@ -117,17 +117,27 @@ fun AppIconAvatar(
 
 private fun Drawable.toSafeBitmap(): Bitmap {
     val maxDim = 96
-    if (this is BitmapDrawable && bitmap != null) {
-        val src = bitmap
-        if (src.width <= maxDim && src.height <= maxDim) return src
-        return Bitmap.createScaledBitmap(src, maxDim, maxDim, true)
+    val safeDrawable = constantState?.newDrawable()?.mutate() ?: mutate()
+    if (safeDrawable is BitmapDrawable && safeDrawable.bitmap != null && !safeDrawable.bitmap.isRecycled) {
+        val src = safeDrawable.bitmap
+        val softwareSrc = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && src.config == Bitmap.Config.HARDWARE) {
+            src.copy(Bitmap.Config.ARGB_8888, false) ?: src
+        } else {
+            src
+        }
+        if (softwareSrc.width <= maxDim && softwareSrc.height <= maxDim) return softwareSrc
+        val scaled = Bitmap.createScaledBitmap(softwareSrc, maxDim, maxDim, true)
+        if (softwareSrc !== src && softwareSrc !== scaled) {
+            softwareSrc.recycle()
+        }
+        return scaled
     }
-    val w = intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(maxDim) ?: maxDim
-    val h = intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(maxDim) ?: maxDim
+    val w = safeDrawable.intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(maxDim) ?: maxDim
+    val h = safeDrawable.intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(maxDim) ?: maxDim
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
-    setBounds(0, 0, canvas.width, canvas.height)
-    draw(canvas)
+    safeDrawable.setBounds(0, 0, canvas.width, canvas.height)
+    safeDrawable.draw(canvas)
     return bmp
 }
 

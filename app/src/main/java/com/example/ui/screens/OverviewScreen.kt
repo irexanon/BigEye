@@ -846,11 +846,6 @@ private fun TopAppOverviewRow(
                 packageName = app.packageName,
                 appName = app.appName,
                 size = 40.dp,
-                modifier = Modifier.sharedElementIfAvailable(
-                    key = "app_icon_${app.uid}",
-                    sharedTransitionScope = sharedTransitionScope,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                ),
             )
         },
         headline = {
@@ -862,13 +857,7 @@ private fun TopAppOverviewRow(
                     text = app.appName,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .sharedElementIfAvailable(
-                            key = "app_name_${app.uid}",
-                            sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = animatedVisibilityScope,
-                        ),
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 if (isBlocked) {
                     SmallBadge(

@@ -13,6 +13,7 @@ import com.example.data.local.TrafficBucketEntity
 import com.example.data.local.TrafficFlowEntity
 import com.example.data.prefs.FeatureGuideId
 import com.example.data.prefs.UserPreferences
+import com.example.root.BrowserPackageMatcher
 import com.example.root.CaStatus
 import com.example.xposed.XposedStatusSnapshot
 import kotlinx.coroutines.Dispatchers
@@ -139,6 +140,9 @@ class AppDetailViewModel(private val container: BigEyeContainer) : ViewModel() {
                     updatedAt = System.currentTimeMillis(),
                 )
             )
+            if (inspectHttps) {
+                container.ensureCaReadyForHttpsCapture()
+            }
             xposedMonitor.setPackageUnpinEnabled(packageName, bypassPinningHint)
             container.syncDaemonIfRunning()
         }
@@ -168,17 +172,26 @@ class AppDetailViewModel(private val container: BigEyeContainer) : ViewModel() {
                 (current ?: AppInspectionPolicyEntity(uid = uid, packageName = packageName))
                     .copy(inspectHttps = nextInspect, updatedAt = System.currentTimeMillis())
             )
+            if (nextInspect) {
+                container.ensureCaReadyForHttpsCapture()
+            }
+            val ca = caManager.caStatus.value
             val xp = xposedMonitor.status.value
-            val trustReady = caManager.caStatus.value.isReadyForMitm ||
-                (xp.isServiceBound && xp.caSyncedToLsposed && xp.scopedPackages.isNotEmpty())
+            val isBrowser = BrowserPackageMatcher.isUserCaBrowserPackage(packageName)
+            val trustReady = if (isBrowser) {
+                ca.installedInUserStore
+            } else {
+                ca.isReadyForMitm ||
+                    (xp.isServiceBound && xp.caSyncedToLsposed && xp.scopedPackages.isNotEmpty())
+            }
             val msgRes = when {
-                nextInspect && !trustReady && xp.isServiceBound -> R.string.banner_deep_on_need_lsposed
+                nextInspect && !trustReady && !isBrowser && xp.isServiceBound -> R.string.banner_deep_on_need_lsposed
                 nextInspect && !trustReady -> R.string.banner_deep_on_need_ca
                 nextInspect -> R.string.banner_deep_on_ready
                 else -> R.string.banner_deep_off
             }
-            container.postBanner(msgRes, packageName)
             container.syncDaemonIfRunning()
+            container.postBanner(msgRes, packageName)
         }
     }
 

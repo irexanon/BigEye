@@ -563,6 +563,8 @@ class RootShellController(
         caCertPem: String,
         caKeyPem: String,
         pcapEnabled: Boolean = false,
+        browserCaCertPem: String = "",
+        browserCaKeyPem: String = "",
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!checkRootAccess()) {
             return@withContext Result.failure(IllegalStateException("Root access denied"))
@@ -580,6 +582,21 @@ class RootShellController(
             setWritable(true, true)
         }
 
+        val browserCaArgs = if (browserCaCertPem.isNotBlank() && browserCaKeyPem.isNotBlank()) {
+            val browserCertFile = File(caDir, "bigeye_browser_ca.crt").apply { writeText(browserCaCertPem) }
+            val browserKeyFile = File(caDir, "bigeye_browser_ca.key").apply {
+                writeText(browserCaKeyPem)
+                setReadable(false, false)
+                setWritable(false, false)
+                setReadable(true, true)
+                setWritable(true, true)
+            }
+            "                --browser-ca-cert-file=${browserCertFile.absolutePath} \\\n" +
+                "                --browser-ca-key-file=${browserKeyFile.absolutePath} \\\n"
+        } else {
+            ""
+        }
+
         val daemonClass = BigEyeRootDaemon::class.java.name
         val socketName = DaemonProtocolVersion.UNIX_SOCKET_NAME
         val appUid = Process.myUid()
@@ -592,7 +609,7 @@ class RootShellController(
                 --dns-port=$dnsPort \
                 --ca-cert-file=${certFile.absolutePath} \
                 --ca-key-file=${keyFile.absolutePath} \
-                >/dev/null 2>&1 &
+$browserCaArgs                >/dev/null 2>&1 &
             echo ${'$'}!
         """.trimIndent()
 
@@ -639,7 +656,17 @@ class RootShellController(
         lastGlobalCaptureAll = globalCaptureAll
         lastInterceptDnsForAll = interceptDnsForAll
         lastPcapEnabled = pcapEnabled
-        syncPolicyAndRules(proxyPort, dnsPort, globalCaptureAll, interceptDnsForAll, caCertPem, caKeyPem, pcapEnabled)
+        syncPolicyAndRules(
+            proxyPort = proxyPort,
+            dnsPort = dnsPort,
+            globalCaptureAll = globalCaptureAll,
+            interceptDnsForAll = interceptDnsForAll,
+            caCertPem = caCertPem,
+            caKeyPem = caKeyPem,
+            pcapEnabled = pcapEnabled,
+            browserCaCertPem = browserCaCertPem,
+            browserCaKeyPem = browserCaKeyPem,
+        )
         CaptureForegroundService.start(
             context,
             if (globalCaptureAll) "Capturing traffic for all apps" else "Capturing network activity",
@@ -655,6 +682,8 @@ class RootShellController(
         caCertPem: String = "",
         caKeyPem: String = "",
         pcapEnabled: Boolean = lastPcapEnabled,
+        browserCaCertPem: String = "",
+        browserCaKeyPem: String = "",
     ) = withContext(Dispatchers.IO) {
         lastProxyPort = proxyPort
         lastDnsPort = dnsPort
@@ -682,6 +711,12 @@ class RootShellController(
                 includeSubdomains = it.includeSubdomains,
             )
         }
+        val browserUids = appsRepo.apps.value
+            .filter { BrowserPackageMatcher.isUserCaBrowserPackage(it.packageName) }
+            .map { it.uid }
+            .toSet() + policies
+            .filter { BrowserPackageMatcher.isUserCaBrowserPackage(it.packageName) }
+            .map { it.uid }
 
         sendCommand(
             DaemonCommand.UpdateConfig(
@@ -692,8 +727,11 @@ class RootShellController(
                     appUid = Process.myUid(),
                     caCertPem = caCertPem,
                     caKeyPem = caKeyPem,
+                    browserCaCertPem = browserCaCertPem,
+                    browserCaKeyPem = browserCaKeyPem,
                     globalCaptureAll = globalCaptureAll,
                     inspectedUids = policies.filter { it.inspectHttps && !it.blockNetwork }.map { it.uid }.toSet(),
+                    browserUids = browserUids,
                     blockedUids = blockedUids,
                     blockedDomains = blockedDomains,
                     rules = rules,
@@ -742,6 +780,8 @@ class RootShellController(
             interceptDnsForAll = interceptDnsForAll,
             policies = policies,
             domainRules = domainRules,
+            browserCaCertPath = File(caDir, "bigeye_browser_ca.crt").absolutePath,
+            browserCaKeyPath = File(caDir, "bigeye_browser_ca.key").absolutePath,
         )
         val scriptCmd = """
             mkdir -p /data/adb/service.d 2>/dev/null || exit 1
@@ -757,7 +797,10 @@ BIGEYE_BOOT_EOF
         stopEngineInternal()
     }
 
-    suspend fun restoreNetworkPanic(caHashName: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun restoreNetworkPanic(
+        caHashName: String,
+        browserCaHashName: String? = null,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         sendCommand(DaemonCommand.Shutdown)
         synchronized(ipcLock) {
             ipcListenerJob?.cancel()
@@ -767,7 +810,13 @@ BIGEYE_BOOT_EOF
             ipcWriter = null
         }
         CaptureForegroundService.stop(context)
-        val res = runRoot(IptablesController.buildPanicRestoreScript(caHashName.ifBlank { "bigeye.0" }), bulk = true)
+        val res = runRoot(
+            IptablesController.buildPanicRestoreScript(
+                caHashName = caHashName.ifBlank { "bigeye.0" },
+                browserCaHashName = browserCaHashName,
+            ),
+            bulk = true,
+        )
         _daemonState.value = _daemonState.value.copy(
             running = false,
             pid = 0,

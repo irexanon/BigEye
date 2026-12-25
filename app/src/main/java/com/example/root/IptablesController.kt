@@ -186,6 +186,8 @@ object IptablesController {
         interceptDnsForAll: Boolean,
         policies: List<AppInspectionPolicyEntity>,
         domainRules: List<DomainRuleEntity>,
+        browserCaCertPath: String = "",
+        browserCaKeyPath: String = "",
     ): String {
         require(Regex("^[a-zA-Z0-9._]+$").matches(packageName)) {
             "Invalid package name: $packageName"
@@ -198,6 +200,13 @@ object IptablesController {
         val quotedPkg = SystemCaManager.shellSingleQuote(packageName)
         val quotedCert = SystemCaManager.shellSingleQuote(caCertPath)
         val quotedKey = SystemCaManager.shellSingleQuote(caKeyPath)
+        val browserCaArgs = if (browserCaCertPath.isNotBlank() && browserCaKeyPath.isNotBlank()) {
+            val quotedBrowserCert = SystemCaManager.shellSingleQuote(browserCaCertPath)
+            val quotedBrowserKey = SystemCaManager.shellSingleQuote(browserCaKeyPath)
+            "        --browser-ca-cert-file=$quotedBrowserCert \\\n        --browser-ca-key-file=$quotedBrowserKey \\\n"
+        } else {
+            ""
+        }
         val applyFull = buildApplyScript(
             appUid = appUid,
             proxyPort = safeProxyPort,
@@ -222,7 +231,7 @@ if [ -n "${'$'}APK_PATH" ] && [ -f "${'$'}APK_PATH" ]; then
         --dns-port=$safeDnsPort \
         --ca-cert-file=$quotedCert \
         --ca-key-file=$quotedKey \
-        >/dev/null 2>&1 &
+$browserCaArgs        >/dev/null 2>&1 &
     DAEMON_PID=${'$'}!
     READY=0
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
@@ -306,14 +315,14 @@ $filterOnly
      * One-tap Panic Restore script: removes every BigEye iptables/ip6tables rule,
      * kills any running daemon, unmounts BigEye CA bind mounts, and deletes boot scripts.
      */
-    fun buildPanicRestoreScript(caHashName: String): String {
+    fun buildPanicRestoreScript(caHashName: String, browserCaHashName: String? = null): String {
         return """
             ${buildTeardownScript()}
             pkill -f com.example.daemon.BigEyeRootDaemon 2>/dev/null || true
             rm -f /data/adb/service.d/bigeye_firewall.sh 2>/dev/null || true
             rm -f /data/adb/service.d/bigeye_ca.sh 2>/dev/null || true
             rm -rf /data/adb/bigeye 2>/dev/null || true
-            ${SystemCaManager.buildUninstallScript(caHashName)}
+            ${SystemCaManager.buildUninstallScript(caHashName, browserCaHashName)}
         """.trimIndent()
     }
 
