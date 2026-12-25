@@ -19,3 +19,8 @@ debug.keystore
 debug.keystore.base64
 .build-outputs/
 .android-preview/
+
+# Local workspace documentation
+MY_SKILLS.md
+MY_WORKFLOW.md
+RESTORE_SETUP.md
