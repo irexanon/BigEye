@@ -94,6 +94,7 @@ fun OverviewScreen(
     viewModel: OverviewViewModel,
     onToggleRootEngine: () -> Unit,
     onDismissAlert: (Long) -> Unit,
+    onDismissAllAlerts: () -> Unit = {},
     onOpenAppDetail: (Int) -> Unit,
     onOpenAppsTab: () -> Unit,
     onOpenTimeline: (ConnectionFilterChip) -> Unit,
@@ -111,6 +112,7 @@ fun OverviewScreen(
         onSetSearchQuery = viewModel::setSearchQuery,
         onToggleRootEngine = onToggleRootEngine,
         onDismissAlert = onDismissAlert,
+        onDismissAllAlerts = onDismissAllAlerts,
         onOpenAppDetail = onOpenAppDetail,
         onOpenAppsTab = onOpenAppsTab,
         onOpenTimeline = onOpenTimeline,
@@ -131,6 +133,7 @@ fun OverviewContent(
     onSetSearchQuery: (String) -> Unit,
     onToggleRootEngine: () -> Unit,
     onDismissAlert: (Long) -> Unit,
+    onDismissAllAlerts: () -> Unit = {},
     onOpenAppDetail: (Int) -> Unit,
     onOpenAppsTab: () -> Unit,
     onOpenTimeline: (ConnectionFilterChip) -> Unit,
@@ -323,6 +326,8 @@ fun OverviewContent(
                                 SectionHeader(
                                     title = stringResource(R.string.section_alerts),
                                     trailing = "${activeAlerts.size}",
+                                    actionLabel = stringResource(R.string.action_clear_all),
+                                    onAction = onDismissAllAlerts,
                                 )
                             }
                             item(key = "top_alert") {
@@ -461,6 +466,8 @@ fun OverviewContent(
                             SectionHeader(
                                 title = stringResource(R.string.section_alerts),
                                 trailing = "${activeAlerts.size}",
+                                actionLabel = stringResource(R.string.action_clear_all),
+                                onAction = onDismissAllAlerts,
                                 modifier = Modifier.widthIn(max = 720.dp),
                             )
                         }
@@ -584,7 +591,8 @@ private fun OverviewStatusBar(
                 text = statusText,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("overview_status_text"),
             )
@@ -593,17 +601,19 @@ private fun OverviewStatusBar(
         if (rootStatus == RootStatus.DENIED) {
             FilledTonalButton(
                 onClick = onOpenSetup,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("overview_open_setup_btn"),
             ) {
                 Icon(Icons.Outlined.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.action_open_setup))
+                Text(stringResource(R.string.action_open_setup), maxLines = 1, softWrap = false)
             }
         } else {
             Button(
                 onClick = onToggleRootEngine,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                 colors = if (running) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -630,8 +640,10 @@ private fun OverviewStatusBar(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (running) stringResource(R.string.action_stop_engine)
-                    else stringResource(R.string.action_start_engine)
+                    text = if (running) stringResource(R.string.action_stop_engine)
+                    else stringResource(R.string.action_start_engine),
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -660,7 +672,7 @@ private fun OverviewHeroCard(
     ) {
         Column(
             modifier = Modifier
-                .padding(20.dp)
+                .padding(16.dp)
                 .animateContentSize(BigEyeMotion.spatialSpec()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -922,14 +934,15 @@ private fun StatPillChip(
         modifier = modifier.heightIn(min = 52.dp),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -937,6 +950,7 @@ private fun StatPillChip(
                 style = TabularStatStyle,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }

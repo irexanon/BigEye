@@ -117,6 +117,9 @@ interface BigEyeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBucket(bucket: TrafficBucketEntity)
 
+    @Query("SELECT COUNT(*) FROM traffic_buckets WHERE bucketStartMs >= :sinceMs")
+    suspend fun countBucketsSince(sinceMs: Long): Int
+
     @Query("DELETE FROM traffic_buckets")
     suspend fun clearBuckets()
 
@@ -192,6 +195,9 @@ interface BigEyeDao {
     @Query("DELETE FROM connection_events WHERE id IN (SELECT id FROM connection_events ORDER BY timestamp ASC LIMIT :limit)")
     suspend fun deleteOldestConnections(limit: Int)
 
+    @Query("UPDATE connection_events SET domain = :host WHERE remoteIp = :ip AND (domain = '' OR domain = :ip)")
+    suspend fun backfillConnectionDomainForIp(ip: String, host: String)
+
     // Security & Privacy Alerts
     @Query("SELECT * FROM security_alerts WHERE dismissed = 0 ORDER BY timestamp DESC LIMIT :limit")
     fun observeActiveAlerts(limit: Int = 20): Flow<List<SecurityAlertEntity>>
@@ -201,6 +207,12 @@ interface BigEyeDao {
 
     @Query("UPDATE security_alerts SET dismissed = 1 WHERE id = :id")
     suspend fun dismissAlert(id: Long)
+
+    @Query("UPDATE security_alerts SET dismissed = 1 WHERE dismissed = 0")
+    suspend fun dismissAllAlerts()
+
+    @Query("UPDATE security_alerts SET dismissed = 1 WHERE dismissed = 0 AND alertType = 'NEW_DESTINATION' AND (domain GLOB '[0-9]*.[0-9]*.[0-9]*.[0-9]*' OR domain LIKE '%:%')")
+    suspend fun dismissRawIpNewDestinationAlerts()
 
     @Query("DELETE FROM security_alerts")
     suspend fun clearAlerts()
@@ -585,6 +597,37 @@ interface BigEyeDao {
             }
         )
         return isNewDomain
+    }
+
+    data class PendingConnectionInsert(
+        val event: ConnectionEventEntity,
+        val isSystem: Boolean,
+    )
+
+    data class RecordedConnectionResult(
+        val event: ConnectionEventEntity,
+        val existingDomainCountBefore: Int,
+        val isNewDomain: Boolean,
+    )
+
+    @Transaction
+    suspend fun recordConnectionsBatch(
+        items: List<PendingConnectionInsert>,
+    ): List<RecordedConnectionResult> {
+        if (items.isEmpty()) return emptyList()
+        val results = ArrayList<RecordedConnectionResult>(items.size)
+        for (item in items) {
+            val countBefore = countDomainsForUid(item.event.uid)
+            val isNew = recordConnectionWithAggregates(item.event, item.isSystem)
+            results.add(
+                RecordedConnectionResult(
+                    event = item.event,
+                    existingDomainCountBefore = countBefore,
+                    isNewDomain = isNew,
+                )
+            )
+        }
+        return results
     }
 
     @Query("SELECT * FROM rewrite_rules ORDER BY createdAt DESC")

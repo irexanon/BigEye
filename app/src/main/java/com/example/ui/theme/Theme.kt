@@ -83,12 +83,14 @@ fun BigEyeTheme(
         surfaceContainerHighest = animateColorAsState(targetScheme.surfaceContainerHighest, spec, label = "themeHighest").value,
     )
 
-    MaterialTheme(
-        colorScheme = animatedScheme,
-        typography = BigEyeTypography,
-        shapes = BigEyeShapes,
-        content = content,
-    )
+    com.example.ui.common.ProvideAnimationsEnabled {
+        MaterialTheme(
+            colorScheme = animatedScheme,
+            typography = BigEyeTypography,
+            shapes = BigEyeShapes,
+            content = content,
+        )
+    }
 }
 
 fun extractAppSeedColor(drawable: Drawable?): Color? {

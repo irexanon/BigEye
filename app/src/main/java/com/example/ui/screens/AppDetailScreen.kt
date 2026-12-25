@@ -161,6 +161,7 @@ fun AppDetailScreen(
     }
 
     val selectedBucket = selectedBucketIdx?.let { chartBuckets.getOrNull(it) }
+    val hasChartTraffic = chartBuckets.any { it.sentBytes + it.receivedBytes > 0L || it.blockedCount > 0 }
     val sentTotal = appStats?.bytesSent ?: 0L
     val recvTotal = appStats?.bytesReceived ?: 0L
     val bgTotal = (appStats?.backgroundTxBytes ?: 0L) + (appStats?.backgroundRxBytes ?: 0L)
@@ -279,43 +280,45 @@ fun AppDetailScreen(
                     }
                 }
 
-                item(key = "chart_header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 720.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SectionHeader(
-                            title = stringResource(R.string.section_hourly_chart),
-                            trailing = selectedBucket?.let { "${it.label}: ↑${formatBytes(it.sentBytes)} ↓${formatBytes(it.receivedBytes)}" },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (selectedBucket != null) {
-                            PeriodChip(
-                                label = selectedBucket.label,
-                                onClear = { selectedBucketIdx = null },
+                if (hasChartTraffic) {
+                    item(key = "chart_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 720.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SectionHeader(
+                                title = stringResource(R.string.section_hourly_chart),
+                                trailing = selectedBucket?.let { "${it.label}: ↑${formatBytes(it.sentBytes)} ↓${formatBytes(it.receivedBytes)}" },
+                                modifier = Modifier.weight(1f),
                             )
+                            if (selectedBucket != null) {
+                                PeriodChip(
+                                    label = selectedBucket.label,
+                                    onClear = { selectedBucketIdx = null },
+                                )
+                            }
                         }
                     }
-                }
 
-                item(key = "chart_box") {
-                    Surface(
-                        shape = MaterialTheme.shapes.extraLarge,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 720.dp)
-                            .padding(bottom = 8.dp),
-                    ) {
-                        ExpressiveActivityChart(
-                            buckets = chartBuckets,
-                            selectedIndex = selectedBucketIdx,
-                            onSelectIndex = { selectedBucketIdx = it },
-                            modifier = Modifier.padding(16.dp),
-                        )
+                    item(key = "chart_box") {
+                        Surface(
+                            shape = MaterialTheme.shapes.extraLarge,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 720.dp)
+                                .padding(bottom = 8.dp),
+                        ) {
+                            ExpressiveActivityChart(
+                                buckets = chartBuckets,
+                                selectedIndex = selectedBucketIdx,
+                                onSelectIndex = { selectedBucketIdx = it },
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
                     }
                 }
 
@@ -540,9 +543,7 @@ fun AppDetailScreen(
                                     }
                                 }
                             },
-                            modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .animatedRow(this),
+                            modifier = Modifier.widthIn(max = 720.dp),
                         )
                     }
                 }

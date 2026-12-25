@@ -18,7 +18,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,8 +53,10 @@ object BigEyeMotion {
     )
 }
 
+val LocalAnimationsEnabled = compositionLocalOf { true }
+
 @Composable
-fun rememberAnimationsEnabled(): Boolean {
+fun ProvideAnimationsEnabled(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val resolver = context.contentResolver
     fun readScale(): Boolean = runCatching {
@@ -78,8 +82,11 @@ fun rememberAnimationsEnabled(): Boolean {
         }
     }
 
-    return enabled
+    CompositionLocalProvider(LocalAnimationsEnabled provides enabled, content = content)
 }
+
+@Composable
+fun rememberAnimationsEnabled(): Boolean = LocalAnimationsEnabled.current
 
 @Composable
 fun <S> FadeThrough(

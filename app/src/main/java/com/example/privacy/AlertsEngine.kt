@@ -64,10 +64,13 @@ class AlertsEngine(private val dao: BigEyeDao) {
         isFirstSeenForDomain: Boolean,
         timestamp: Long,
     ) {
-        if (!isFirstSeenForDomain || existingDomainCount < 2 || domain.isBlank()) return
+        if (!isFirstSeenForDomain || existingDomainCount < 3 || domain.isBlank()) return
+        if (isRawIpAddress(domain)) return
         if (OfflineCountryLookup.lookupCode(domain) == "LAN") return
+        val perAppKey = "${AlertTypes.NEW_DESTINATION}:app:$uid"
+        if (!shouldEmit(perAppKey, timestamp, 6 * 60 * 60_000L)) return
         val throttleKey = "${AlertTypes.NEW_DESTINATION}:$uid:$domain"
-        if (shouldEmit(throttleKey, timestamp, 6 * 60 * 60_000L)) {
+        if (shouldEmit(throttleKey, timestamp, 24 * 60 * 60_000L)) {
             dao.insertAlert(
                 SecurityAlertEntity(
                     uid = uid,
@@ -81,6 +84,17 @@ class AlertsEngine(private val dao: BigEyeDao) {
                 )
             )
         }
+    }
+
+    internal fun isRawIpAddress(host: String): Boolean {
+        val trimmed = host.trim()
+        if (trimmed.isEmpty()) return true
+        if (trimmed.contains(':')) return true // IPv6 or host:port
+        val parts = trimmed.split('.')
+        if (parts.size == 4 && parts.all { p -> p.isNotEmpty() && p.length <= 3 && p.all { it.isDigit() } }) {
+            return true
+        }
+        return false
     }
 
     suspend fun evaluateFlow(flow: TrafficFlowEntity, piiMatches: List<PiiMatch>) {

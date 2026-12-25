@@ -1,6 +1,8 @@
 package com.example.root
 
 import android.app.AppOpsManager
+import android.app.usage.NetworkStats
+import android.app.usage.NetworkStatsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
@@ -11,6 +13,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.PowerManager
 import android.os.Process
+import java.net.InetAddress
 import com.example.daemon.BigEyeRootDaemon
 import com.example.daemon.DaemonCommand
 import com.example.daemon.DaemonConfig
@@ -133,8 +136,29 @@ class RootShellController(
         get() = File(context.cacheDir, "exports/bigeye_live.pcapng").apply { parentFile?.mkdirs() }
 
     private val passiveBaseline = ConcurrentHashMap<Int, NetstatsDumpParser.UidBytes>()
+    private val netStatsLiveBaseline = ConcurrentHashMap<Int, NetstatsDumpParser.UidBytes>()
     private val uidForegroundHints = ConcurrentHashMap<Int, Boolean>()
+    private val recentConnectionSeen = ConcurrentHashMap<String, Long>()
+    private val appReverseDnsCache = ConcurrentHashMap<String, String>()
+    private val appReverseDnsPending = ConcurrentHashMap.newKeySet<String>()
+    private val pendingConnMutex = Mutex()
+    private val pendingConnections = ArrayList<BigEyeDao.PendingConnectionInsert>(64)
+    private val ipcLock = Any()
+    private var ipcListenerJob: Job? = null
+    private var connFlushJob: Job? = null
     private var passivePollingJob: Job? = null
+
+    @Volatile
+    private var netStatsAnchorMs: Long = 0L
+
+    @Volatile
+    private var netStatsBackfillDone: Boolean = false
+
+    @Volatile
+    private var networkStatsAuthoritative: Boolean = false
+
+    @Volatile
+    private var rawIpAlertsCleaned: Boolean = false
 
     @Volatile
     private var cachedFgPackages: Set<String> = emptySet()
@@ -256,12 +280,22 @@ class RootShellController(
         val shell = getOrBuildRootShell(bulk = false)
         val granted = shell?.isRoot == true
         _rootStatus.value = if (granted) RootStatus.GRANTED else RootStatus.DENIED
+        if (!rawIpAlertsCleaned) {
+            rawIpAlertsCleaned = true
+            runCatching { dao.dismissRawIpNewDestinationAlerts() }
+        }
         if (granted) {
+            // Auto-grant Usage Access via root so NetworkStatsManager & UsageStatsManager work immediately
+            if (!hasUsageStatsPermission()) {
+                runRoot("appops set ${context.packageName} GET_USAGE_STATS allow 2>/dev/null || true", bulk = true)
+            }
             ensurePassiveTelemetryLoop()
             // Reattach to an already-running daemon (e.g., if UI was killed and reopened)
-            if (!_daemonState.value.running && connectIpcClient()) {
+            if (!_daemonState.value.running && ipcSocket?.isConnected != true && connectIpcClient()) {
                 _daemonState.value = _daemonState.value.copy(running = true, passiveTelemetryActive = true)
             }
+        } else if (hasUsageStatsPermission()) {
+            ensurePassiveTelemetryLoop()
         }
         granted
     }
@@ -317,12 +351,157 @@ class RootShellController(
         if (passivePollingJob?.isActive == true) return
         passivePollingJob = scope.launch {
             while (isActive) {
-                if (_rootStatus.value == RootStatus.GRANTED && !_daemonState.value.running) {
+                if (hasUsageStatsPermission()) {
+                    val synced = runCatching { syncNetworkStatsManagerOnce() }.getOrDefault(false)
+                    if (synced) {
+                        networkStatsAuthoritative = true
+                    } else if (_rootStatus.value == RootStatus.GRANTED && !_daemonState.value.running) {
+                        pollPassiveTelemetryOnce()
+                    }
+                } else if (_rootStatus.value == RootStatus.GRANTED && !_daemonState.value.running) {
                     pollPassiveTelemetryOnce()
                 }
-                delay(6_000L)
+                delay(5_000L)
             }
         }
+    }
+
+    suspend fun triggerTelemetrySyncNow() = withContext(Dispatchers.IO) {
+        if (hasUsageStatsPermission()) {
+            runCatching { syncNetworkStatsManagerOnce() }
+        } else if (_rootStatus.value == RootStatus.GRANTED && !_daemonState.value.running) {
+            pollPassiveTelemetryOnce()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryNetworkStatsSummary(
+        nsm: NetworkStatsManager,
+        startMs: Long,
+        endMs: Long,
+    ): Map<Int, NetstatsDumpParser.UidBytes> {
+        val totals = LinkedHashMap<Int, NetstatsDumpParser.UidBytes>()
+        val types = listOf(
+            ConnectivityManager.TYPE_WIFI to "WIFI",
+            ConnectivityManager.TYPE_MOBILE to "MOBILE",
+        )
+        val bucket = NetworkStats.Bucket()
+        for ((netType, label) in types) {
+            runCatching {
+                nsm.querySummary(netType, null, startMs, endMs)?.use { stats ->
+                    while (stats.hasNextBucket()) {
+                        stats.getNextBucket(bucket)
+                        val uid = bucket.uid
+                        if (uid < 10000) continue
+                        val rx = bucket.rxBytes.coerceAtLeast(0L)
+                        val tx = bucket.txBytes.coerceAtLeast(0L)
+                        if (rx == 0L && tx == 0L) continue
+                        val isBg = bucket.state != NetworkStats.Bucket.STATE_FOREGROUND
+                        val prev = totals[uid] ?: NetstatsDumpParser.UidBytes()
+                        totals[uid] = NetstatsDumpParser.UidBytes(
+                            rxBytes = prev.rxBytes + rx,
+                            txBytes = prev.txBytes + tx,
+                            bgRxBytes = prev.bgRxBytes + if (isBg) rx else 0L,
+                            bgTxBytes = prev.bgTxBytes + if (isBg) tx else 0L,
+                            lastNetworkType = label,
+                        )
+                    }
+                }
+            }
+        }
+        return totals
+    }
+
+    private suspend fun syncNetworkStatsManagerOnce(): Boolean {
+        val nsm = context.getSystemService(NetworkStatsManager::class.java) ?: return false
+        val now = System.currentTimeMillis()
+        val screenOn = isScreenInteractive()
+
+        // One-time 24h backfill when DB has no recent buckets yet so Usage/Apps/AppDetail immediately show real data
+        if (!netStatsBackfillDone) {
+            netStatsBackfillDone = true
+            val existingRecent = dao.countBucketsSince(now - 24L * 60L * 60L * 1000L)
+            if (existingRecent == 0) {
+                val hourMs = 3_600_000L
+                val currentHourStart = (now / hourMs) * hourMs
+                for (offset in 23 downTo 0) {
+                    val sliceStart = currentHourStart - offset * hourMs
+                    val sliceEnd = if (offset == 0) now else (sliceStart + hourMs)
+                    val sliceMap = queryNetworkStatsSummary(nsm, sliceStart, sliceEnd)
+                    for ((uid, stats) in sliceMap) {
+                        val totalBytes = stats.rxBytes + stats.txBytes
+                        if (totalBytes <= 0L) continue
+                        val appInfo = appsRepo.resolveByUid(uid)
+                        val isFg = (stats.bgRxBytes + stats.bgTxBytes) <= (totalBytes / 2L)
+                        dao.mergeSocketDelta(
+                            uid = uid,
+                            packageName = appInfo?.packageName ?: "uid.$uid",
+                            appName = appInfo?.appName ?: "UID $uid",
+                            domain = "",
+                            bytesSentDelta = stats.txBytes,
+                            bytesReceivedDelta = stats.rxBytes,
+                            timestamp = sliceStart + 60_000L,
+                            isSystem = appInfo?.isSystem ?: false,
+                            screenOn = true,
+                            isForeground = isFg,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Maintain a fixed anchor window (reset every 6 hours) and emit exact positive live deltas
+        if (netStatsAnchorMs == 0L || now - netStatsAnchorMs > 6L * 60L * 60L * 1000L) {
+            netStatsAnchorMs = now - 60_000L
+            netStatsLiveBaseline.clear()
+        }
+
+        val currentSnapshot = queryNetworkStatsSummary(nsm, netStatsAnchorMs, now)
+        if (currentSnapshot.isEmpty() && netStatsLiveBaseline.isEmpty()) {
+            return false
+        }
+
+        for ((uid, totals) in currentSnapshot) {
+            val prev = netStatsLiveBaseline.put(uid, totals)
+            if (prev != null) {
+                val rxDelta = (totals.rxBytes - prev.rxBytes).coerceAtLeast(0L)
+                val txDelta = (totals.txBytes - prev.txBytes).coerceAtLeast(0L)
+                if (rxDelta > 0L || txDelta > 0L) {
+                    val bgDelta = (totals.bgRxBytes - prev.bgRxBytes).coerceAtLeast(0L) +
+                        (totals.bgTxBytes - prev.bgTxBytes).coerceAtLeast(0L)
+                    val isFg = screenOn && bgDelta <= ((rxDelta + txDelta) / 2L)
+                    uidForegroundHints[uid] = isFg
+                    val appInfo = appsRepo.resolveByUid(uid)
+                    val appLabel = appInfo?.appName ?: "UID $uid"
+                    dao.mergeSocketDelta(
+                        uid = uid,
+                        packageName = appInfo?.packageName ?: "uid.$uid",
+                        appName = appLabel,
+                        domain = "",
+                        bytesSentDelta = txDelta,
+                        bytesReceivedDelta = rxDelta,
+                        timestamp = now,
+                        isSystem = appInfo?.isSystem ?: false,
+                        screenOn = screenOn,
+                        isForeground = isFg,
+                    )
+                    alertsEngine.evaluateStatsDelta(
+                        uid = uid,
+                        appName = appLabel,
+                        bytesSentDelta = txDelta,
+                        screenOn = screenOn,
+                        timestamp = now,
+                    )
+                }
+            }
+        }
+
+        enforceRetentionAndSizeCapIfDue()
+        _daemonState.value = _daemonState.value.copy(
+            passiveTelemetryActive = true,
+            lastPassivePollAt = now,
+        )
+        return true
     }
 
     suspend fun pollPassiveTelemetryOnce(): Boolean = withContext(Dispatchers.IO) {
@@ -579,9 +758,13 @@ BIGEYE_BOOT_EOF
 
     suspend fun restoreNetworkPanic(caHashName: String): Result<Unit> = withContext(Dispatchers.IO) {
         sendCommand(DaemonCommand.Shutdown)
-        runCatching { ipcSocket?.close() }
-        ipcSocket = null
-        ipcWriter = null
+        synchronized(ipcLock) {
+            ipcListenerJob?.cancel()
+            ipcListenerJob = null
+            runCatching { ipcSocket?.close() }
+            ipcSocket = null
+            ipcWriter = null
+        }
         CaptureForegroundService.stop(context)
         val res = runRoot(IptablesController.buildPanicRestoreScript(caHashName.ifBlank { "bigeye.0" }), bulk = true)
         _daemonState.value = _daemonState.value.copy(
@@ -599,9 +782,13 @@ BIGEYE_BOOT_EOF
         CaptureForegroundService.stop(context)
         runRoot(IptablesController.buildTeardownScript(), bulk = true)
         sendCommand(DaemonCommand.Shutdown)
-        runCatching { ipcSocket?.close() }
-        ipcSocket = null
-        ipcWriter = null
+        synchronized(ipcLock) {
+            ipcListenerJob?.cancel()
+            ipcListenerJob = null
+            runCatching { ipcSocket?.close() }
+            ipcSocket = null
+            ipcWriter = null
+        }
         runRoot("pkill -f com.example.daemon.BigEyeRootDaemon 2>/dev/null || true", bulk = true)
         _daemonState.value = _daemonState.value.copy(
             running = false,
@@ -622,34 +809,92 @@ BIGEYE_BOOT_EOF
     }
 
     private fun connectIpcClient(): Boolean {
-        return runCatching {
-            val sock = LocalSocket()
-            sock.connect(
-                LocalSocketAddress(
-                    DaemonProtocolVersion.UNIX_SOCKET_NAME,
-                    LocalSocketAddress.Namespace.ABSTRACT,
-                )
-            )
-            val writer = BufferedWriter(OutputStreamWriter(sock.outputStream, Charsets.UTF_8))
-            val reader = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
-            ipcSocket = sock
-            ipcWriter = writer
+        synchronized(ipcLock) {
+            return runCatching {
+                // Close any previous IPC client & listener to guarantee zero duplicate event streams
+                ipcListenerJob?.cancel()
+                ipcListenerJob = null
+                runCatching { ipcSocket?.close() }
+                ipcSocket = null
+                ipcWriter = null
 
-            val helloLine = json.encodeToString<DaemonCommand>(
-                DaemonCommand.Hello(
-                    protocolVersion = DaemonProtocolVersion.CURRENT,
-                    clientUid = Process.myUid(),
+                val sock = LocalSocket()
+                sock.connect(
+                    LocalSocketAddress(
+                        DaemonProtocolVersion.UNIX_SOCKET_NAME,
+                        LocalSocketAddress.Namespace.ABSTRACT,
+                    )
                 )
-            )
-            writer.write(helloLine)
-            writer.newLine()
-            writer.flush()
+                val writer = BufferedWriter(OutputStreamWriter(sock.outputStream, Charsets.UTF_8))
+                val reader = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
+                ipcSocket = sock
+                ipcWriter = writer
 
-            scope.launch {
-                listenEvents(sock, reader)
+                val helloLine = json.encodeToString<DaemonCommand>(
+                    DaemonCommand.Hello(
+                        protocolVersion = DaemonProtocolVersion.CURRENT,
+                        clientUid = Process.myUid(),
+                    )
+                )
+                writer.write(helloLine)
+                writer.newLine()
+                writer.flush()
+
+                ensureConnectionFlushLoop()
+                ipcListenerJob = scope.launch {
+                    listenEvents(sock, reader)
+                }
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun ensureConnectionFlushLoop() {
+        if (connFlushJob?.isActive == true) return
+        connFlushJob = scope.launch {
+            while (isActive) {
+                delay(400L)
+                flushPendingConnections()
             }
-            true
-        }.getOrDefault(false)
+        }
+    }
+
+    private suspend fun flushPendingConnections() {
+        val batch = pendingConnMutex.withLock {
+            if (pendingConnections.isEmpty()) return
+            ArrayList(pendingConnections).also { pendingConnections.clear() }
+        }
+        val recorded = runCatching { dao.recordConnectionsBatch(batch) }.getOrNull().orEmpty()
+        for (res in recorded) {
+            if (!res.event.blocked) {
+                alertsEngine.evaluateNewDestination(
+                    uid = res.event.uid,
+                    appName = res.event.appName,
+                    domain = res.event.domain,
+                    existingDomainCount = res.existingDomainCountBefore,
+                    isFirstSeenForDomain = res.isNewDomain,
+                    timestamp = res.event.timestamp,
+                )
+            }
+        }
+    }
+
+    private fun scheduleReverseDnsBackfill(ip: String) {
+        if (ip.isBlank() || appReverseDnsCache.containsKey(ip) || appReverseDnsCache.size >= 4096) return
+        if (!appReverseDnsPending.add(ip)) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                val resolved = runCatching {
+                    InetAddress.getByName(ip).canonicalHostName.trim().trimEnd('.')
+                }.getOrNull().orEmpty()
+                if (resolved.isNotBlank() && !resolved.equals(ip, ignoreCase = true)) {
+                    appReverseDnsCache[ip] = resolved
+                    runCatching { dao.backfillConnectionDomainForIp(ip, resolved) }
+                }
+            } finally {
+                appReverseDnsPending.remove(ip)
+            }
+        }
     }
 
     private suspend fun listenEvents(sock: LocalSocket, reader: BufferedReader) {
@@ -734,68 +979,84 @@ BIGEYE_BOOT_EOF
                         enforceRetentionAndSizeCapIfDue()
                     }
                     is DaemonEvent.NetStatsDelta -> {
-                        val appInfo = appsRepo.resolveByUid(evt.uid)
-                        val pkg = appInfo?.packageName ?: "uid.${evt.uid}"
-                        val label = appInfo?.appName ?: "UID ${evt.uid}"
                         val screenOn = isScreenInteractive()
                         val effectiveForeground = screenOn && evt.isForeground
                         uidForegroundHints[evt.uid] = effectiveForeground
-                        dao.mergeSocketDelta(
-                            uid = evt.uid,
-                            packageName = pkg,
-                            appName = label,
-                            domain = evt.domain,
-                            bytesSentDelta = evt.bytesSentDelta,
-                            bytesReceivedDelta = evt.bytesReceivedDelta,
-                            timestamp = evt.timestamp,
-                            isSystem = appInfo?.isSystem ?: false,
-                            screenOn = screenOn,
-                            isForeground = effectiveForeground,
-                        )
-                        alertsEngine.evaluateStatsDelta(
-                            uid = evt.uid,
-                            appName = label,
-                            bytesSentDelta = evt.bytesSentDelta,
-                            screenOn = screenOn,
-                            timestamp = evt.timestamp,
-                        )
-                        enforceRetentionAndSizeCapIfDue()
+                        // When NetworkStatsManager is authoritative, avoid double-counting daemon byte deltas
+                        if (!networkStatsAuthoritative) {
+                            val appInfo = appsRepo.resolveByUid(evt.uid)
+                            val pkg = appInfo?.packageName ?: "uid.${evt.uid}"
+                            val label = appInfo?.appName ?: "UID ${evt.uid}"
+                            dao.mergeSocketDelta(
+                                uid = evt.uid,
+                                packageName = pkg,
+                                appName = label,
+                                domain = evt.domain,
+                                bytesSentDelta = evt.bytesSentDelta,
+                                bytesReceivedDelta = evt.bytesReceivedDelta,
+                                timestamp = evt.timestamp,
+                                isSystem = appInfo?.isSystem ?: false,
+                                screenOn = screenOn,
+                                isForeground = effectiveForeground,
+                            )
+                            alertsEngine.evaluateStatsDelta(
+                                uid = evt.uid,
+                                appName = label,
+                                bytesSentDelta = evt.bytesSentDelta,
+                                screenOn = screenOn,
+                                timestamp = evt.timestamp,
+                            )
+                            enforceRetentionAndSizeCapIfDue()
+                        }
                     }
                     is DaemonEvent.ConnectionObserved -> {
+                        val dedupKey = "${evt.uid}:${evt.protocol}:${evt.remoteIp}:${evt.remotePort}"
+                        val prevSeen = recentConnectionSeen[dedupKey] ?: 0L
+                        if (!evt.blocked && evt.timestamp - prevSeen < 10_000L) {
+                            continue
+                        }
+                        recentConnectionSeen[dedupKey] = evt.timestamp
+                        if (recentConnectionSeen.size > 4096) {
+                            val cutoff = evt.timestamp - 60_000L
+                            recentConnectionSeen.entries.removeIf { it.value < cutoff }
+                        }
+
                         val appInfo = appsRepo.resolveByUid(evt.uid)
                         val pkg = appInfo?.packageName ?: if (evt.uid >= 0) "uid.${evt.uid}" else "unknown"
                         val label = appInfo?.appName ?: if (evt.uid >= 0) "UID ${evt.uid}" else "Unknown App"
                         val screenOn = isScreenInteractive()
                         val netType = currentNetworkType()
-                        val country = OfflineCountryLookup.lookupCode(evt.domain, evt.remoteIp)
-                        val existingCountBefore = dao.countDomainsForUid(evt.uid)
-                        val isNewDomain = dao.recordConnectionWithAggregates(
-                            ConnectionEventEntity(
-                                uid = evt.uid,
-                                packageName = pkg,
-                                appName = label,
-                                domain = evt.domain,
-                                remoteIp = evt.remoteIp,
-                                remotePort = evt.remotePort,
-                                protocol = evt.protocol,
-                                blocked = evt.blocked,
-                                timestamp = evt.timestamp,
-                                networkType = netType,
-                                isEncrypted = evt.isEncrypted,
-                                screenOn = screenOn,
-                                blockReason = evt.blockReason,
-                                countryCode = country,
-                            ),
-                            isSystem = appInfo?.isSystem ?: false,
-                        )
-                        if (!evt.blocked) {
-                            alertsEngine.evaluateNewDestination(
-                                uid = evt.uid,
-                                appName = label,
-                                domain = evt.domain,
-                                existingDomainCount = existingCountBefore,
-                                isFirstSeenForDomain = isNewDomain,
-                                timestamp = evt.timestamp,
+                        val effectiveDomain = when {
+                            evt.domain.isNotBlank() && !evt.domain.equals(evt.remoteIp, ignoreCase = true) -> evt.domain
+                            evt.remoteIp.isNotBlank() -> {
+                                val cached = appReverseDnsCache[evt.remoteIp]
+                                if (cached == null) scheduleReverseDnsBackfill(evt.remoteIp)
+                                cached ?: evt.remoteIp
+                            }
+                            else -> evt.domain
+                        }
+                        val country = OfflineCountryLookup.lookupCode(effectiveDomain, evt.remoteIp)
+                        pendingConnMutex.withLock {
+                            pendingConnections.add(
+                                BigEyeDao.PendingConnectionInsert(
+                                    event = ConnectionEventEntity(
+                                        uid = evt.uid,
+                                        packageName = pkg,
+                                        appName = label,
+                                        domain = effectiveDomain,
+                                        remoteIp = evt.remoteIp,
+                                        remotePort = evt.remotePort,
+                                        protocol = evt.protocol,
+                                        blocked = evt.blocked,
+                                        timestamp = evt.timestamp,
+                                        networkType = netType,
+                                        isEncrypted = evt.isEncrypted,
+                                        screenOn = screenOn,
+                                        blockReason = evt.blockReason,
+                                        countryCode = country,
+                                    ),
+                                    isSystem = appInfo?.isSystem ?: false,
+                                )
                             )
                         }
                     }

@@ -68,11 +68,13 @@ fun SectionHeader(
     title: String,
     modifier: Modifier = Modifier,
     trailing: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 10.dp),
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -87,15 +89,49 @@ fun SectionHeader(
                 .weight(1f)
                 .semantics { heading() },
         )
-        if (!trailing.isNullOrBlank()) {
-            Text(
-                text = trailing,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp),
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!trailing.isNullOrBlank()) {
+                Text(
+                    text = trailing,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!actionLabel.isNullOrBlank() && onAction != null) {
+                androidx.compose.material3.TextButton(
+                    onClick = onAction,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
         }
     }
+}
+
+fun segmentShape(
+    index: Int,
+    count: Int,
+    isExpanded: Boolean = false,
+): RoundedCornerShape {
+    val outer = 20.dp
+    val inner = 4.dp
+    val top = if (index == 0 || isExpanded) outer else inner
+    val bottom = if (index == count - 1 || isExpanded) outer else inner
+    return RoundedCornerShape(
+        topStart = top,
+        topEnd = top,
+        bottomStart = bottom,
+        bottomEnd = bottom,
+    )
 }
 
 @Composable
@@ -105,8 +141,11 @@ fun animatedSegmentShape(
     isExpanded: Boolean = false,
     isPressed: Boolean = false,
 ): Shape {
-    val outer = if (isPressed) 18.dp else 24.dp
-    val inner = if (isPressed) 14.dp else 4.dp
+    if (!isPressed && !isExpanded) {
+        return remember(index, count) { segmentShape(index, count, false) }
+    }
+    val outer = if (isPressed) 16.dp else 20.dp
+    val inner = if (isPressed) 12.dp else 4.dp
     val topRadius by animateDpAsState(
         targetValue = if (index == 0 || isExpanded) outer else inner,
         animationSpec = BigEyeMotion.fastSpatialSpec(),
@@ -138,32 +177,15 @@ fun SegmentedListItem(
     supportingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
-    val animEnabled = rememberAnimationsEnabled()
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && animEnabled && (onClick != null || onLongClick != null)) 0.985f else 1f,
-        animationSpec = BigEyeMotion.fastSpatialSpec(),
-        label = "segmentScale",
-    )
-    val shape = animatedSegmentShape(
-        index = index,
-        count = count,
-        isExpanded = isExpanded,
-        isPressed = pressed && animEnabled && (onClick != null || onLongClick != null),
-    )
+    val shape = remember(index, count, isExpanded) {
+        segmentShape(index = index, count = count, isExpanded = isExpanded)
+    }
     val itemMod = modifier
         .fillMaxWidth()
-        .graphicsLayer {
-            scaleX = pressScale
-            scaleY = pressScale
-        }
         .clip(shape)
         .let {
             if (onClick != null || onLongClick != null) {
                 it.combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = ripple(),
                     onClick = { onClick?.invoke() },
                     onLongClick = onLongClick,
                 )
@@ -228,34 +250,14 @@ fun ExpressiveChecklistCard(
     onAction: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    val animEnabled = rememberAnimationsEnabled()
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && animEnabled && onClick != null) 0.985f else 1f,
-        animationSpec = BigEyeMotion.fastSpatialSpec(),
-        label = "checklistScale",
-    )
-    val shape = animatedSegmentShape(
-        index = index,
-        count = count,
-        isPressed = pressed && animEnabled && onClick != null,
-    )
+    val shape = remember(index, count) { segmentShape(index = index, count = count) }
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
             .clip(shape)
             .let {
                 if (onClick != null) {
-                    it.combinedClickable(
-                        interactionSource = interactionSource,
-                        indication = ripple(),
-                        onClick = onClick,
-                    )
+                    it.combinedClickable(onClick = onClick)
                 } else {
                     it
                 }
@@ -334,24 +336,13 @@ fun TouchPointMenuBox(
     content: @Composable () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    var isPressed by remember { mutableStateOf(false) }
     var tapOffset by remember { mutableStateOf(Offset.Zero) }
     var boxHeightPx by remember { mutableStateOf(0) }
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val animEnabled = rememberAnimationsEnabled()
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && animEnabled) 0.985f else 1f,
-        animationSpec = BigEyeMotion.fastSpatialSpec(),
-        label = "touchMenuScale",
-    )
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
             .onSizeChanged { boxHeightPx = it.height }
             .let { mod ->
                 if (accessibilityActions.isNotEmpty()) {
@@ -360,11 +351,6 @@ fun TouchPointMenuBox(
             }
             .pointerInput(onClick) {
                 detectTapGestures(
-                    onPress = {
-                        isPressed = true
-                        tryAwaitRelease()
-                        isPressed = false
-                    },
                     onTap = { onClick() },
                     onLongPress = { offset ->
                         tapOffset = offset
@@ -375,18 +361,20 @@ fun TouchPointMenuBox(
             },
     ) {
         content()
-        val dpOffset = with(density) {
-            DpOffset(
-                x = tapOffset.x.toDp(),
-                y = (tapOffset.y - boxHeightPx).toDp(),
-            )
-        }
-        DropdownMenu(
-            expanded = menuOpen,
-            onDismissRequest = { menuOpen = false },
-            offset = dpOffset,
-        ) {
-            menuContent { menuOpen = false }
+        if (menuOpen) {
+            val dpOffset = with(density) {
+                DpOffset(
+                    x = tapOffset.x.toDp(),
+                    y = (tapOffset.y - boxHeightPx).toDp(),
+                )
+            }
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = { menuOpen = false },
+                offset = dpOffset,
+            ) {
+                menuContent { menuOpen = false }
+            }
         }
     }
 }

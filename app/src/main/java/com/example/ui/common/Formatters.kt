@@ -37,7 +37,7 @@ fun formatBytes(bytes: Long): String {
 
 fun formatTimestamp(ms: Long): String {
     if (ms <= 0L) return "—"
-    return SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date(ms))
+    return SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ms))
 }
 
 fun formatDateTime(ms: Long): String {

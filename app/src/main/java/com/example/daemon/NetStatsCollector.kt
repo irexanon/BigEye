@@ -391,11 +391,17 @@ class NetStatsCollector(
     private val onSocketObserved: (DaemonEvent.ConnectionObserved) -> Unit = {},
 ) {
     private val running = AtomicBoolean(false)
-    private val lastUidBytes = ConcurrentHashMap<Int, NetstatsDumpParser.UidBytes>()
+    private val lastXtBytes = ConcurrentHashMap<Int, NetstatsDumpParser.UidBytes>()
+    private val lastDumpsysBytes = ConcurrentHashMap<Int, NetstatsDumpParser.UidBytes>()
+    private val lastTrafficStatsBytes = ConcurrentHashMap<Int, NetstatsDumpParser.UidBytes>()
     private val lastSocketSeen = ConcurrentHashMap<String, Long>()
     private val reverseDnsCache = ConcurrentHashMap<String, String>()
+    private val reverseDnsPending = ConcurrentHashMap.newKeySet<String>()
     private val uidFgHint = ConcurrentHashMap<Int, Boolean>()
     private val uidNetHint = ConcurrentHashMap<Int, String>()
+    private val reverseDnsExecutor = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "BigEye-RevDns").apply { isDaemon = true }
+    }
 
     @Volatile
     private var lastDumpsysAtMs = 0L
@@ -412,23 +418,48 @@ class NetStatsCollector(
 
     fun stop() {
         running.set(false)
+        runCatching { reverseDnsExecutor.shutdownNow() }
     }
 
     fun pollOnceNow() = pollOnce()
+
+    private fun scheduleReverseDnsLookup(ip: String) {
+        if (ip.isBlank() || reverseDnsCache.containsKey(ip) || reverseDnsCache.size >= 4096) return
+        if (!reverseDnsPending.add(ip)) return
+        runCatching {
+            reverseDnsExecutor.execute {
+                try {
+                    val host = runCatching {
+                        InetAddress.getByName(ip).canonicalHostName.trim().trimEnd('.')
+                    }.getOrNull().orEmpty()
+                    if (host.isNotBlank() && !host.equals(ip, ignoreCase = true)) {
+                        reverseDnsCache[ip] = host
+                    }
+                } finally {
+                    reverseDnsPending.remove(ip)
+                }
+            }
+        }.onFailure { reverseDnsPending.remove(ip) }
+    }
 
     private fun pollOnce() {
         val now = System.currentTimeMillis()
         val sockets = ProcNetLookup.readActiveSockets()
         val latestEndpointForUid = HashMap<Int, String>()
         val activeUids = LinkedHashSet<Int>()
+        val seenInThisPoll = HashSet<String>(sockets.size)
         for (sock in sockets) {
             activeUids.add(sock.uid)
-            val host = dnsRelay.resolveHostForIp(sock.remoteIp)
+            val resolvedHost = dnsRelay.resolveHostForIp(sock.remoteIp)
                 ?: reverseDnsCache[sock.remoteIp]
-                ?: sock.remoteIp
+            if (resolvedHost == null) {
+                scheduleReverseDnsLookup(sock.remoteIp)
+            }
+            val host = resolvedHost ?: sock.remoteIp
             latestEndpointForUid[sock.uid] = host
 
             val dedupKey = "${sock.uid}:${sock.protocol}:${sock.remoteIp}:${sock.remotePort}"
+            if (!seenInThisPoll.add(dedupKey)) continue
             val prevSeen = lastSocketSeen[dedupKey] ?: 0L
             if (now - prevSeen > 15_000L) {
                 lastSocketSeen[dedupKey] = now
@@ -448,19 +479,46 @@ class NetStatsCollector(
         }
 
         val xtTotals = readXtQtaguidTotals()
-        val currentTotals: Map<Int, NetstatsDumpParser.UidBytes> = if (xtTotals != null) {
-            xtTotals
-        } else if (now - lastDumpsysAtMs >= DUMPSYS_REFRESH_INTERVAL_MS || lastUidBytes.isEmpty()) {
-            lastDumpsysAtMs = now
-            readDumpsysUidTotals()
-        } else {
-            readFastTrafficStatsTotals(activeUids + lastUidBytes.keys)
+        if (xtTotals != null) {
+            emitDeltasFromSource(xtTotals, lastXtBytes, latestEndpointForUid, now)
+            return
         }
 
+        // Refresh dumpsys hints & deltas on its own separate baseline (never mixed with TrafficStats)
+        if (now - lastDumpsysAtMs >= DUMPSYS_REFRESH_INTERVAL_MS || lastDumpsysBytes.isEmpty()) {
+            lastDumpsysAtMs = now
+            val dumpsysTotals = readDumpsysUidTotals()
+            for ((uid, totals) in dumpsysTotals) {
+                uidNetHint[uid] = totals.lastNetworkType
+            }
+            // Only emit from dumpsys if TrafficStats isn't supplying deltas for this UID
+            emitDeltasFromSource(
+                currentTotals = dumpsysTotals,
+                baselineMap = lastDumpsysBytes,
+                latestEndpointForUid = latestEndpointForUid,
+                now = now,
+                skipIfInMap = lastTrafficStatsBytes,
+            )
+        }
+
+        val fastTotals = readFastTrafficStatsTotals(activeUids + lastDumpsysBytes.keys)
+        if (fastTotals.isNotEmpty()) {
+            emitDeltasFromSource(fastTotals, lastTrafficStatsBytes, latestEndpointForUid, now)
+        }
+    }
+
+    private fun emitDeltasFromSource(
+        currentTotals: Map<Int, NetstatsDumpParser.UidBytes>,
+        baselineMap: ConcurrentHashMap<Int, NetstatsDumpParser.UidBytes>,
+        latestEndpointForUid: Map<Int, String>,
+        now: Long,
+        skipIfInMap: ConcurrentHashMap<Int, NetstatsDumpParser.UidBytes>? = null,
+    ) {
         for ((uid, totals) in currentTotals) {
             uidNetHint[uid] = totals.lastNetworkType
-            val prev = lastUidBytes.put(uid, totals)
+            val prev = baselineMap.put(uid, totals)
             if (prev != null) {
+                if (skipIfInMap != null && skipIfInMap.containsKey(uid)) continue
                 val rxDelta = (totals.rxBytes - prev.rxBytes).coerceAtLeast(0L)
                 val txDelta = (totals.txBytes - prev.txBytes).coerceAtLeast(0L)
                 val bgRxDelta = (totals.bgRxBytes - prev.bgRxBytes).coerceAtLeast(0L)
@@ -496,7 +554,7 @@ class NetStatsCollector(
             val rx = runCatching { TrafficStats.getUidRxBytes(uid) }.getOrDefault(-1L)
             val tx = runCatching { TrafficStats.getUidTxBytes(uid) }.getOrDefault(-1L)
             if (rx >= 0L && tx >= 0L) {
-                val prev = lastUidBytes[uid]
+                val prev = lastTrafficStatsBytes[uid]
                 map[uid] = NetstatsDumpParser.UidBytes(
                     rxBytes = rx,
                     txBytes = tx,
@@ -531,6 +589,6 @@ class NetStatsCollector(
     }
 
     companion object {
-        private const val DUMPSYS_REFRESH_INTERVAL_MS = 30_000L
+        private const val DUMPSYS_REFRESH_INTERVAL_MS = 15_000L
     }
 }

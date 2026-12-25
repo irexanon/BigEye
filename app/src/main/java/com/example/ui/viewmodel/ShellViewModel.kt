@@ -125,6 +125,20 @@ class ShellViewModel(private val container: BigEyeContainer) : ViewModel() {
         viewModelScope.launch { dao.dismissAlert(id) }
     }
 
+    fun dismissAllAlerts() {
+        viewModelScope.launch { dao.dismissAllAlerts() }
+    }
+
+    fun onAppResumed() {
+        viewModelScope.launch {
+            if (rootShell.rootStatus.value == RootStatus.DENIED) {
+                rootShell.checkRootAccess()
+            } else {
+                rootShell.triggerTelemetrySyncNow()
+            }
+        }
+    }
+
     fun completeOnboarding() {
         viewModelScope.launch { prefsRepo.setOnboardingCompleted(true) }
     }

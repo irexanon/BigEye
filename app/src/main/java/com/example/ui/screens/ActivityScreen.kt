@@ -30,13 +30,17 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -61,12 +65,10 @@ import com.example.ui.common.AppIconAvatar
 import com.example.ui.common.BigEyeLoadingIndicator
 import com.example.ui.common.BigEyeTopSearchHeader
 import com.example.ui.common.InlineEmptyMessage
-import com.example.ui.common.MorphingCaptureFab
 import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
 import com.example.ui.common.SmallBadge
 import com.example.ui.common.TouchPointMenuBox
-import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.common.formatTimestamp
 import com.example.ui.common.rememberAnimationsEnabled
@@ -127,13 +129,16 @@ fun ActivityScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                    .widthIn(max = 720.dp)
+                    .align(Alignment.CenterHorizontally)
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
                     val animEnabled = rememberAnimationsEnabled()
                     val dotScale = if (daemonRunning && !livePaused && animEnabled) {
@@ -174,16 +179,57 @@ fun ActivityScreen(
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .semantics { liveRegion = LiveRegionMode.Polite }
                             .testTag("live_status_label"),
                     )
+                    Text(
+                        text = "· $displayCount",
+                        style = RowStatStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                Text(
-                    text = "$displayCount",
-                    style = RowStatStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+
+                if (daemonRunning || !isEmpty || livePaused) {
+                    FilledTonalButton(
+                        onClick = { viewModel.toggleLiveFeedPaused() },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = if (livePaused) {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("live_pause_resume_fab"),
+                    ) {
+                        Icon(
+                            imageVector = if (livePaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                            contentDescription = if (livePaused) {
+                                stringResource(R.string.cd_resume_live)
+                            } else {
+                                stringResource(R.string.cd_pause_live)
+                            },
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (livePaused) stringResource(R.string.action_resume)
+                            else stringResource(R.string.action_pause),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
 
             LazyRow(
@@ -236,7 +282,7 @@ fun ActivityScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(SegmentedGap),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -252,9 +298,7 @@ fun ActivityScreen(
                                 onToggleAppBlock = viewModel::toggleAppNetworkBlock,
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
-                                modifier = Modifier
-                                    .widthIn(max = 720.dp)
-                                    .animatedRow(this),
+                                modifier = Modifier.widthIn(max = 720.dp),
                             )
                         }
                     } else {
@@ -274,32 +318,13 @@ fun ActivityScreen(
                                     onToggleAppBlock = viewModel::toggleAppNetworkBlock,
                                     sharedTransitionScope = sharedTransitionScope,
                                     animatedVisibilityScope = animatedVisibilityScope,
-                                    modifier = Modifier
-                                        .widthIn(max = 720.dp)
-                                        .animatedRow(this),
+                                    modifier = Modifier.widthIn(max = 720.dp),
                                 )
                             }
                         }
                     }
                 }
             }
-        }
-
-        if (daemonRunning || !isEmpty || livePaused) {
-            MorphingCaptureFab(
-                isPausedOrStopped = livePaused,
-                icon = if (livePaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                contentDescription = if (livePaused) {
-                    stringResource(R.string.cd_resume_live)
-                } else {
-                    stringResource(R.string.cd_pause_live)
-                },
-                onClick = { viewModel.toggleLiveFeedPaused() },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(20.dp)
-                    .testTag("live_pause_resume_fab"),
-            )
         }
     }
 }
@@ -429,7 +454,7 @@ private fun ConnectionEventRow(
                 } else ""
                 Text(
                     text = "${conn.appName} • ${conn.protocol} :${conn.remotePort} • ${formatTimestamp(conn.timestamp)}$bytesPart$reasonPart",
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             },

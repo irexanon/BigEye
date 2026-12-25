@@ -37,6 +37,11 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,6 +105,7 @@ fun InspectorScreen(
     onToggleRootEngine: () -> Unit,
     onOpenFlow: (Long) -> Unit,
     onOpenAppDetail: (Int) -> Unit,
+    onOpenAppsTab: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenRules: () -> Unit = {},
     onOpenFullDiagnostics: () -> Unit,
@@ -138,31 +144,6 @@ fun InspectorScreen(
             placeholder = stringResource(R.string.inspector_search_hint),
             testTag = "captures_search_bar",
             onOpenSettings = onOpenSettings,
-            extraActions = {
-                if (daemonState.running || lazyFlows.itemCount > 0) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (daemonState.running) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        IconButton(
-                            onClick = onToggleRootEngine,
-                            modifier = Modifier.testTag("captures_toggle_engine_button"),
-                        ) {
-                            Icon(
-                                imageVector = if (daemonState.running) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                                contentDescription = if (daemonState.running) {
-                                    stringResource(R.string.cd_stop_capture)
-                                } else {
-                                    stringResource(R.string.cd_start_capture)
-                                },
-                                tint = if (daemonState.running) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                }
-            },
         )
 
         ConnectedButtonGroup(
@@ -230,12 +211,50 @@ fun InspectorScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    SplitExportButton(
-                        enabled = hasCapturedFlows,
-                        emphasized = hasCapturedFlows,
-                        onSelectFormat = { fmt -> pendingExportFormat = fmt },
-                        testTag = "captures_export_button",
-                    )
+                    if (hasCapturedFlows) {
+                        SplitExportButton(
+                            enabled = true,
+                            emphasized = true,
+                            onSelectFormat = { fmt -> pendingExportFormat = fmt },
+                            testTag = "captures_export_button",
+                        )
+                    } else {
+                        FilledTonalButton(
+                            onClick = onToggleRootEngine,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            colors = if (daemonState.running) {
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                )
+                            } else {
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("captures_toggle_engine_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (daemonState.running) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                                contentDescription = if (daemonState.running) {
+                                    stringResource(R.string.cd_stop_capture)
+                                } else {
+                                    stringResource(R.string.cd_start_capture)
+                                },
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (daemonState.running) stringResource(R.string.action_stop_engine)
+                                else stringResource(R.string.action_start_engine),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                 }
 
                 LazyRow(
@@ -277,14 +296,51 @@ fun InspectorScreen(
                     val isEmpty = lazyFlows.itemCount == 0 && lazyFlows.loadState.refresh !is LoadState.Loading
                     if (isEmpty) {
                         item(key = "empty_flows") {
-                            InlineEmptyMessage(
-                                title = stringResource(R.string.empty_capture_title),
-                                body = stringResource(R.string.empty_capture_body),
-                                icon = Icons.Outlined.Inventory2,
-                                actionLabel = if (!daemonState.running) stringResource(R.string.action_start_engine) else null,
-                                onAction = if (!daemonState.running) onToggleRootEngine else null,
-                                modifier = Modifier.widthIn(max = 720.dp),
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 720.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                InlineEmptyMessage(
+                                    title = stringResource(R.string.empty_capture_title),
+                                    body = stringResource(R.string.empty_capture_body),
+                                    icon = Icons.Outlined.Inventory2,
+                                    actionLabel = if (!daemonState.running) stringResource(R.string.action_start_engine) else null,
+                                    onAction = if (!daemonState.running) onToggleRootEngine else null,
+                                )
+                                if (daemonState.running) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Button(
+                                            onClick = onOpenAppsTab,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("captures_empty_pick_app"),
+                                        ) {
+                                            Text(stringResource(R.string.action_pick_app), maxLines = 1)
+                                        }
+                                        if (!prefs.globalCaptureAll) {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    if (!prefs.hasSeenGuide(FeatureGuideId.GLOBAL_CAPTURE)) {
+                                                        pendingGuide = FeatureGuideId.GLOBAL_CAPTURE
+                                                    } else {
+                                                        viewModel.toggleGlobalCaptureAll(true)
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("captures_empty_capture_all"),
+                                            ) {
+                                                Text(stringResource(R.string.action_capture_all_apps), maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     } else {
                         items(

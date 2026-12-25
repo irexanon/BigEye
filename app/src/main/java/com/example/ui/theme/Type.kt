@@ -79,8 +79,8 @@ val BigEyeTypography = Typography(
     titleMedium = TextStyle(
         fontFamily = GeistSans,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.5.sp,
-        lineHeight = 21.sp,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
         letterSpacing = (-0.1).sp,
     ),
     titleSmall = TextStyle(
@@ -131,9 +131,9 @@ val BigEyeTypography = Typography(
 val HeroTotalStyle = TextStyle(
     fontFamily = GeistSans,
     fontWeight = FontWeight.Bold,
-    fontSize = 46.sp,
-    lineHeight = 50.sp,
-    letterSpacing = (-1.4).sp,
+    fontSize = 40.sp,
+    lineHeight = 44.sp,
+    letterSpacing = (-1.2).sp,
     fontFeatureSettings = "tnum",
 )
 

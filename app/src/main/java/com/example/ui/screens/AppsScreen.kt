@@ -55,7 +55,6 @@ import com.example.ui.common.SegmentedGap
 import com.example.ui.common.SegmentedListItem
 import com.example.ui.common.SmallBadge
 import com.example.ui.common.TouchPointMenuBox
-import com.example.ui.common.animatedRow
 import com.example.ui.common.formatBytes
 import com.example.ui.common.sharedElementIfAvailable
 import com.example.ui.theme.RowStatStyle
@@ -260,9 +259,7 @@ fun AppsScreen(
                                 },
                             )
                         },
-                        modifier = Modifier
-                            .widthIn(max = 720.dp)
-                            .animatedRow(this),
+                        modifier = Modifier.widthIn(max = 720.dp),
                     ) {
                         SegmentedListItem(
                             index = idx,
@@ -359,26 +356,28 @@ fun AppsScreen(
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
-                                        DropdownMenu(
-                                            expanded = rowMenuOpen,
-                                            onDismissRequest = { rowMenuOpen = false },
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text(blockLabel) },
-                                                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
-                                                onClick = {
-                                                    rowMenuOpen = false
-                                                    onToggleBlockAction()
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(deepLabel) },
-                                                leadingIcon = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
-                                                onClick = {
-                                                    rowMenuOpen = false
-                                                    onToggleDeepAction()
-                                                },
-                                            )
+                                        if (rowMenuOpen) {
+                                            DropdownMenu(
+                                                expanded = true,
+                                                onDismissRequest = { rowMenuOpen = false },
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text(blockLabel) },
+                                                    leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
+                                                    onClick = {
+                                                        rowMenuOpen = false
+                                                        onToggleBlockAction()
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(deepLabel) },
+                                                    leadingIcon = { Icon(Icons.Outlined.LockOpen, contentDescription = null) },
+                                                    onClick = {
+                                                        rowMenuOpen = false
+                                                        onToggleDeepAction()
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }

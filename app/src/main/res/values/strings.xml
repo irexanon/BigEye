@@ -82,9 +82,9 @@
     <!-- Usage / Overview -->
     <string name="overview_title">Usage</string>
     <string name="overview_subtitle">On-Device Network Monitor</string>
-    <string name="status_capturing_root">Monitoring active</string>
-    <string name="status_not_capturing">Monitoring paused</string>
-    <string name="status_root_needed">Setup required</string>
+    <string name="status_capturing_root">Monitoring</string>
+    <string name="status_not_capturing">Paused</string>
+    <string name="status_root_needed">Root needed</string>
     <string name="status_root_granted">Root Ready</string>
     <string name="status_root_denied">Root Not Granted</string>
     <string name="status_root_checking">Checking root…</string>
@@ -95,8 +95,13 @@
     <string name="status_ca_missing">Certificate Needed for HTTPS</string>
     <string name="status_lsposed_active">LSPosed Ready</string>
     <string name="status_lsposed_inactive">Not installed (optional)</string>
-    <string name="action_start_engine">Start Monitoring</string>
-    <string name="action_stop_engine">Stop Monitoring</string>
+    <string name="action_start_engine">Start</string>
+    <string name="action_stop_engine">Stop</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_clear_all">Clear</string>
+    <string name="action_pick_app">Pick an App</string>
+    <string name="action_capture_all_apps">Capture All</string>
     <string name="action_refresh_status">Refresh</string>
     <string name="action_grant_root">Check Root</string>
     <string name="action_open_setup">Open Setup</string>

@@ -759,4 +759,78 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("flow_quick_copy_curl_button").assertTextContains("Copied cURL")
     }
+
+    @Test
+    fun `AlertsEngine ignores raw IP addresses for new-destination alerts and dismissAllAlerts clears all`() = runTest {
+        val dao = db.bigEyeDao()
+        val engine = com.example.privacy.AlertsEngine(dao)
+        val now = System.currentTimeMillis()
+
+        assertTrue(engine.isRawIpAddress("142.251.154.155"))
+        assertTrue(engine.isRawIpAddress("2607:f8b0:4005:80b::200e"))
+        assertFalse(engine.isRawIpAddress("api.example.com"))
+
+        // Raw IPs must never generate NEW_DESTINATION spam
+        engine.evaluateNewDestination(
+            uid = 10520,
+            appName = "Chrome Dev",
+            domain = "142.251.154.155",
+            existingDomainCount = 10,
+            isFirstSeenForDomain = true,
+            timestamp = now,
+        )
+        assertEquals(0, dao.observeActiveAlerts().first().size)
+
+        // Real hostname emits once and per-app throttle suppresses a second immediate domain
+        engine.evaluateNewDestination(
+            uid = 10520,
+            appName = "Chrome Dev",
+            domain = "metrics.example.com",
+            existingDomainCount = 10,
+            isFirstSeenForDomain = true,
+            timestamp = now,
+        )
+        engine.evaluateNewDestination(
+            uid = 10520,
+            appName = "Chrome Dev",
+            domain = "other.example.com",
+            existingDomainCount = 11,
+            isFirstSeenForDomain = true,
+            timestamp = now + 1000L,
+        )
+        assertEquals(1, dao.observeActiveAlerts().first().size)
+
+        dao.dismissAllAlerts()
+        assertEquals(0, dao.observeActiveAlerts().first().size)
+    }
+
+    @Test
+    fun `recordConnectionsBatch inserts atomically and backfillConnectionDomainForIp upgrades raw IP rows`() = runTest {
+        val dao = db.bigEyeDao()
+        val now = System.currentTimeMillis()
+        val items = listOf(
+            com.example.data.local.BigEyeDao.PendingConnectionInsert(
+                event = ConnectionEventEntity(
+                    uid = 10520,
+                    packageName = "com.chrome.dev",
+                    appName = "Chrome Dev",
+                    domain = "142.251.150.7",
+                    remoteIp = "142.251.150.7",
+                    remotePort = 443,
+                    protocol = "TCP",
+                    blocked = false,
+                    timestamp = now,
+                    isEncrypted = true,
+                ),
+                isSystem = false,
+            )
+        )
+        val recorded = dao.recordConnectionsBatch(items)
+        assertEquals(1, recorded.size)
+        assertTrue(recorded[0].isNewDomain)
+
+        dao.backfillConnectionDomainForIp("142.251.150.7", "lga34s32-in-f7.1e100.net")
+        val updated = dao.getRecentConnections(10)
+        assertEquals("lga34s32-in-f7.1e100.net", updated.first().domain)
+    }
 }

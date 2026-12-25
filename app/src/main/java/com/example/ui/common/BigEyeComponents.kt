@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,11 +20,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +36,31 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+object AppIconCache {
+    private val cache = LruCache<String, ImageBitmap>(200)
+    private val missing = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    fun get(packageName: String): ImageBitmap? = synchronized(cache) { cache.get(packageName) }
+
+    fun isKnownMissing(packageName: String): Boolean = missing.contains(packageName)
+
+    fun put(packageName: String, bitmap: ImageBitmap) {
+        missing.remove(packageName)
+        synchronized(cache) { cache.put(packageName, bitmap) }
+    }
+
+    fun markMissing(packageName: String) {
+        missing.add(packageName)
+    }
+
+    fun clear() {
+        missing.clear()
+        synchronized(cache) { cache.evictAll() }
+    }
+}
 
 @Composable
 fun AppIconAvatar(
@@ -42,14 +70,28 @@ fun AppIconAvatar(
     size: Dp = 42.dp,
 ) {
     val context = LocalContext.current
-    val bitmap = remember(packageName) {
-        val drawable = runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
-        drawable?.toSafeBitmap()
+    val initialCached = AppIconCache.get(packageName)
+    val imageBitmap by produceState(initialValue = initialCached, key1 = packageName) {
+        if (value != null || packageName.isBlank() || AppIconCache.isKnownMissing(packageName)) {
+            return@produceState
+        }
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                context.packageManager.getApplicationIcon(packageName).toSafeBitmap().asImageBitmap()
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            AppIconCache.put(packageName, loaded)
+            value = loaded
+        } else {
+            AppIconCache.markMissing(packageName)
+        }
     }
 
-    if (bitmap != null) {
+    val icon = imageBitmap
+    if (icon != null) {
         Image(
-            bitmap = bitmap.asImageBitmap(),
+            bitmap = icon,
             contentDescription = stringResource(R.string.cd_app_icon),
             modifier = modifier
                 .size(size)
@@ -74,9 +116,14 @@ fun AppIconAvatar(
 }
 
 private fun Drawable.toSafeBitmap(): Bitmap {
-    if (this is BitmapDrawable && bitmap != null) return bitmap
-    val w = intrinsicWidth.takeIf { it > 0 } ?: 96
-    val h = intrinsicHeight.takeIf { it > 0 } ?: 96
+    val maxDim = 96
+    if (this is BitmapDrawable && bitmap != null) {
+        val src = bitmap
+        if (src.width <= maxDim && src.height <= maxDim) return src
+        return Bitmap.createScaledBitmap(src, maxDim, maxDim, true)
+    }
+    val w = intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(maxDim) ?: maxDim
+    val h = intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(maxDim) ?: maxDim
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     setBounds(0, 0, canvas.width, canvas.height)

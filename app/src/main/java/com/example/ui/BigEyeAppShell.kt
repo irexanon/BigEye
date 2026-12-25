@@ -70,7 +70,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.DisposableEffect
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -176,6 +180,17 @@ fun BigEyeAppShell(
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                shellViewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val navController = rememberNavController()
@@ -390,6 +405,7 @@ fun BigEyeAppShell(
                                     viewModel = overviewViewModel,
                                     onToggleRootEngine = shellViewModel::toggleRootEngine,
                                     onDismissAlert = shellViewModel::dismissAlert,
+                                    onDismissAllAlerts = shellViewModel::dismissAllAlerts,
                                     onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
                                     onOpenAppsTab = { navigateTopLevel(AppsRoute) },
                                     onOpenTimeline = { chip ->
@@ -541,6 +557,7 @@ fun BigEyeAppShell(
                                                 onToggleRootEngine = shellViewModel::toggleRootEngine,
                                                 onOpenFlow = { flowId -> selectedPaneFlowId = flowId },
                                                 onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
+                                                onOpenAppsTab = { navigateTopLevel(AppsRoute) },
                                                 onOpenSettings = { navController.navigate(SettingsRoute) },
                                                 onOpenRules = { navController.navigate(RulesRoute) },
                                                 onOpenFullDiagnostics = { navController.navigate(SetupRoute) },
@@ -574,6 +591,7 @@ fun BigEyeAppShell(
                                         onToggleRootEngine = shellViewModel::toggleRootEngine,
                                         onOpenFlow = { flowId -> navController.navigate(FlowDetailRoute(flowId)) },
                                         onOpenAppDetail = { uid -> navController.navigate(AppDetailRoute(uid)) },
+                                        onOpenAppsTab = { navigateTopLevel(AppsRoute) },
                                         onOpenSettings = { navController.navigate(SettingsRoute) },
                                         onOpenRules = { navController.navigate(RulesRoute) },
                                         onOpenFullDiagnostics = { navController.navigate(SetupRoute) },
