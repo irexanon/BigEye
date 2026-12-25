@@ -15,6 +15,7 @@ import com.example.data.prefs.UserPreferences
 import com.example.root.CaStatus
 import com.example.root.DaemonRuntimeState
 import com.example.root.RootStatus
+import com.example.util.runSuspendCatching
 import com.example.xposed.XposedStatusSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -306,7 +307,7 @@ class RulesAndSetupViewModel(private val container: BigEyeContainer) : ViewModel
     fun exportDiagnosticLogs(context: Context) {
         viewModelScope.launch {
             val fileResult = withContext(Dispatchers.IO) {
-                runCatching {
+                runSuspendCatching {
                     val daemon = rootShell.daemonState.value
                     val ca = caManager.caStatus.value
                     val xp = xposedMonitor.status.value

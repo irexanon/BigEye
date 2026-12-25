@@ -31,6 +31,7 @@ import com.example.privacy.AlertsEngine
 import com.example.privacy.OfflineCountryLookup
 import com.example.privacy.PiiDetector
 import com.example.service.CaptureForegroundService
+import com.example.util.runSuspendCatching
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -282,7 +283,7 @@ class RootShellController(
         _rootStatus.value = if (granted) RootStatus.GRANTED else RootStatus.DENIED
         if (!rawIpAlertsCleaned) {
             rawIpAlertsCleaned = true
-            runCatching { dao.dismissRawIpNewDestinationAlerts() }
+            runSuspendCatching { dao.dismissRawIpNewDestinationAlerts() }
         }
         if (granted) {
             // Auto-grant Usage Access via root so NetworkStatsManager & UsageStatsManager work immediately
@@ -352,7 +353,7 @@ class RootShellController(
         passivePollingJob = scope.launch {
             while (isActive) {
                 if (hasUsageStatsPermission()) {
-                    val synced = runCatching { syncNetworkStatsManagerOnce() }.getOrDefault(false)
+                    val synced = runSuspendCatching { syncNetworkStatsManagerOnce() }.getOrDefault(false)
                     if (synced) {
                         networkStatsAuthoritative = true
                     } else if (_rootStatus.value == RootStatus.GRANTED && !_daemonState.value.running) {
@@ -368,7 +369,7 @@ class RootShellController(
 
     suspend fun triggerTelemetrySyncNow() = withContext(Dispatchers.IO) {
         if (hasUsageStatsPermission()) {
-            runCatching { syncNetworkStatsManagerOnce() }
+            runSuspendCatching { syncNetworkStatsManagerOnce() }
         } else if (_rootStatus.value == RootStatus.GRANTED && !_daemonState.value.running) {
             pollPassiveTelemetryOnce()
         }
@@ -864,7 +865,7 @@ BIGEYE_BOOT_EOF
             if (pendingConnections.isEmpty()) return
             ArrayList(pendingConnections).also { pendingConnections.clear() }
         }
-        val recorded = runCatching { dao.recordConnectionsBatch(batch) }.getOrNull().orEmpty()
+        val recorded = runSuspendCatching { dao.recordConnectionsBatch(batch) }.getOrNull().orEmpty()
         for (res in recorded) {
             if (!res.event.blocked) {
                 alertsEngine.evaluateNewDestination(
@@ -884,12 +885,12 @@ BIGEYE_BOOT_EOF
         if (!appReverseDnsPending.add(ip)) return
         scope.launch(Dispatchers.IO) {
             try {
-                val resolved = runCatching {
+                val resolved = runSuspendCatching {
                     InetAddress.getByName(ip).canonicalHostName.trim().trimEnd('.')
                 }.getOrNull().orEmpty()
                 if (resolved.isNotBlank() && !resolved.equals(ip, ignoreCase = true)) {
                     appReverseDnsCache[ip] = resolved
-                    runCatching { dao.backfillConnectionDomainForIp(ip, resolved) }
+                    runSuspendCatching { dao.backfillConnectionDomainForIp(ip, resolved) }
                 }
             } finally {
                 appReverseDnsPending.remove(ip)

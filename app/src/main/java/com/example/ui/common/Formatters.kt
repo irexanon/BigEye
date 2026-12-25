@@ -10,14 +10,21 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val prettyJson = Json {
     prettyPrint = true
     ignoreUnknownKeys = true
 }
+
+private val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+private val dateTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, HH:mm:ss")
+private val harUtcFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).withZone(ZoneOffset.UTC)
 
 fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 B"
@@ -37,12 +44,20 @@ fun formatBytes(bytes: Long): String {
 
 fun formatTimestamp(ms: Long): String {
     if (ms <= 0L) return "—"
-    return SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ms))
+    return Instant.ofEpochMilli(ms)
+        .atZone(ZoneId.systemDefault())
+        .format(timeFormatter)
 }
 
 fun formatDateTime(ms: Long): String {
     if (ms <= 0L) return "—"
-    return SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(ms))
+    return Instant.ofEpochMilli(ms)
+        .atZone(ZoneId.systemDefault())
+        .format(dateTimeFormatter)
+}
+
+fun formatHarUtcTimestamp(ms: Long): String {
+    return harUtcFormatter.format(Instant.ofEpochMilli(ms.coerceAtLeast(0L)))
 }
 
 fun formatRelativeTime(ms: Long): String {
@@ -172,7 +187,7 @@ fun buildHarJson(flows: List<TrafficFlowEntity>): String {
                 }
             )
             buildJsonObject {
-                put("startedDateTime", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date(f.timestamp)))
+                put("startedDateTime", formatHarUtcTimestamp(f.timestamp))
                 put("time", f.durationMs)
                 put(
                     "request",

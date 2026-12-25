@@ -52,7 +52,9 @@ import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -85,12 +87,21 @@ class NettyMitmServer(
     private val relayThreadCounter = AtomicInteger(1)
     private val relayExecutor = ThreadPoolExecutor(
         4,
-        32,
+        48,
         60L,
         TimeUnit.SECONDS,
-        ArrayBlockingQueue(256),
+        ArrayBlockingQueue(512),
         ThreadFactory { r -> Thread(r, "BigEye-Relay-${relayThreadCounter.getAndIncrement()}").apply { isDaemon = true } },
-        ThreadPoolExecutor.CallerRunsPolicy(),
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+
+    private val sslContextCacheLock = Any()
+    private val sslContextCache = Collections.synchronizedMap(
+        object : LinkedHashMap<String, SslContext>(128, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SslContext>?): Boolean {
+                return size > 256
+            }
+        }
     )
 
     // Disable automatic transparent gzip so we preserve original wire bytes & Content-Encoding unless rewritten
@@ -105,6 +116,9 @@ class NettyMitmServer(
 
     fun updateCertManager(manager: DynamicCertManager) {
         certManager = manager
+        synchronized(sslContextCacheLock) {
+            sslContextCache.clear()
+        }
     }
 
     fun updateBlockedDomains(rules: List<DaemonDomainBlock>) {
@@ -152,6 +166,10 @@ class NettyMitmServer(
         runCatching { serverChannelV4?.close()?.syncUninterruptibly() }
         runCatching { serverChannelV6?.close()?.syncUninterruptibly() }
         runCatching { relayExecutor.shutdownNow() }
+        runCatching { upstreamClient.dispatcher.cancelAll() }
+        runCatching { upstreamClient.dispatcher.executorService.shutdownNow() }
+        runCatching { upstreamClient.connectionPool.evictAll() }
+        synchronized(sslContextCacheLock) { sslContextCache.clear() }
         runCatching { bossGroup.shutdownGracefully() }
         runCatching { workerGroup.shutdownGracefully() }
     }
@@ -200,19 +218,7 @@ class NettyMitmServer(
                         )
                         throw IllegalStateException("Domain $targetHost blocked by BigEye rule (SNI)")
                     }
-                    val (leafKey, leafChain) = certManager.getOrCreateLeaf(targetHost)
-                    SslContextBuilder.forServer(leafKey, *leafChain)
-                        .sslProvider(SslProvider.JDK)
-                        .applicationProtocolConfig(
-                            ApplicationProtocolConfig(
-                                ApplicationProtocolConfig.Protocol.ALPN,
-                                ApplicationProtocolConfig.SelectorFailureBehavior.NO_ADVERTISE,
-                                ApplicationProtocolConfig.SelectedListenerFailureBehavior.ACCEPT,
-                                ApplicationProtocolNames.HTTP_2,
-                                ApplicationProtocolNames.HTTP_1_1,
-                            )
-                        )
-                        .build()
+                    getOrBuildSslContext(targetHost)
                 }
                 pipeline.addLast("sni", SniHandler(sniMapping))
                 pipeline.addLast("tlsObserver", TlsHandshakeObserver(uid, { resolvedSniHost ?: origHost }, origHost ?: "", origPort))
@@ -224,6 +230,29 @@ class NettyMitmServer(
                 pipeline.addLast("mitm", MitmHttpHandler(uid, "http", { resolvedHost }, origHost ?: "", origPort, "HTTP/1.1"))
             }
             pipeline.remove(this)
+        }
+    }
+
+    private fun getOrBuildSslContext(targetHost: String): SslContext {
+        val cleanHost = DynamicCertManager.sanitizeHostForCert(targetHost)
+        sslContextCache[cleanHost]?.let { return it }
+        synchronized(sslContextCacheLock) {
+            sslContextCache[cleanHost]?.let { return it }
+            val (leafKey, leafChain) = certManager.getOrCreateLeaf(cleanHost)
+            val built = SslContextBuilder.forServer(leafKey, *leafChain)
+                .sslProvider(SslProvider.JDK)
+                .applicationProtocolConfig(
+                    ApplicationProtocolConfig(
+                        ApplicationProtocolConfig.Protocol.ALPN,
+                        ApplicationProtocolConfig.SelectorFailureBehavior.NO_ADVERTISE,
+                        ApplicationProtocolConfig.SelectedListenerFailureBehavior.ACCEPT,
+                        ApplicationProtocolNames.HTTP_2,
+                        ApplicationProtocolNames.HTTP_1_1,
+                    )
+                )
+                .build()
+            sslContextCache[cleanHost] = built
+            return built
         }
     }
 
@@ -373,25 +402,29 @@ class NettyMitmServer(
             )
 
             val reqMethod = req.method().name()
-            relayExecutor.execute {
-                val allowReq = ruleEngine.applyRequestRules(uid, mutableReq)
-                if (!allowReq || mutableReq.blocked) {
-                    sendSimpleResponse(ctx, HttpResponseStatus.FORBIDDEN, "Blocked by BigEye Rule")
-                    emitFlow(
-                        startTime = startTime,
-                        reqMsg = mutableReq,
-                        resCode = 403,
-                        resHeaders = listOf(HttpHeaderEntry("X-BigEye-Status", "Blocked")),
-                        resBody = "Blocked by BigEye Rule",
-                        bytesSent = reqBodyBytes.size.toLong(),
-                        bytesRecv = 22L,
-                        isRewritten = true,
-                        isWs = false,
-                    )
-                    return@execute
-                }
+            try {
+                relayExecutor.execute {
+                    val allowReq = ruleEngine.applyRequestRules(uid, mutableReq)
+                    if (!allowReq || mutableReq.blocked) {
+                        sendSimpleResponse(ctx, HttpResponseStatus.FORBIDDEN, "Blocked by BigEye Rule")
+                        emitFlow(
+                            startTime = startTime,
+                            reqMsg = mutableReq,
+                            resCode = 403,
+                            resHeaders = listOf(HttpHeaderEntry("X-BigEye-Status", "Blocked")),
+                            resBody = "Blocked by BigEye Rule",
+                            bytesSent = reqBodyBytes.size.toLong(),
+                            bytesRecv = 22L,
+                            isRewritten = true,
+                            isWs = false,
+                        )
+                        return@execute
+                    }
 
-                executeAndForwardUpstream(ctx, startTime, reqMethod, mutableReq, reqBodyBytes)
+                    executeAndForwardUpstream(ctx, startTime, reqMethod, mutableReq, reqBodyBytes)
+                }
+            } catch (_: RejectedExecutionException) {
+                sendSimpleResponse(ctx, HttpResponseStatus.SERVICE_UNAVAILABLE, "BigEye Proxy Busy")
             }
         }
 

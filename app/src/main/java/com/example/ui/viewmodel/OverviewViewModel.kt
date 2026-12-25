@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BigEyeContainer
@@ -11,7 +12,6 @@ import com.example.root.DaemonRuntimeState
 import com.example.root.RootStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -44,13 +44,19 @@ data class OverviewUiState(
     val daemonState: DaemonRuntimeState = DaemonRuntimeState(),
 )
 
-class OverviewViewModel(container: BigEyeContainer) : ViewModel() {
+class OverviewViewModel(
+    container: BigEyeContainer,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+) : ViewModel() {
 
     private val dao = container.dao
     private val rootShell = container.rootShell
 
-    private val selectedRange = MutableStateFlow(TimeRangeFilter.DAY)
-    private val searchQuery = MutableStateFlow("")
+    private val selectedRangeName = savedStateHandle.getStateFlow(KEY_TIME_RANGE, TimeRangeFilter.DAY.name)
+    private val selectedRange = selectedRangeName.map { name ->
+        runCatching { TimeRangeFilter.valueOf(name) }.getOrDefault(TimeRangeFilter.DAY)
+    }
+    private val searchQuery = savedStateHandle.getStateFlow(KEY_SEARCH_QUERY, "")
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val totalsFlow = selectedRange.flatMapLatest { range ->
@@ -144,11 +150,11 @@ class OverviewViewModel(container: BigEyeContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), OverviewUiState())
 
     fun setTimeRange(range: TimeRangeFilter) {
-        selectedRange.value = range
+        savedStateHandle[KEY_TIME_RANGE] = range.name
     }
 
     fun setSearchQuery(query: String) {
-        searchQuery.value = query
+        savedStateHandle[KEY_SEARCH_QUERY] = query
     }
 
     private data class OverviewTelemetryGroup(
@@ -160,4 +166,9 @@ class OverviewViewModel(container: BigEyeContainer) : ViewModel() {
         val screenOffTx: Long,
         val topApps: List<AppMonitorStatsEntity>,
     )
+
+    companion object {
+        private const val KEY_TIME_RANGE = "overview_time_range"
+        private const val KEY_SEARCH_QUERY = "overview_search_query"
+    }
 }

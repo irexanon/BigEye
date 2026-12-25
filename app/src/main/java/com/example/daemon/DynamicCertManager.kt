@@ -1,6 +1,8 @@
 package com.example.daemon
 
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x500.X500NameBuilder
+import org.bouncycastle.asn1.x500.style.BCStyle
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
@@ -28,7 +30,6 @@ import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.SecureRandom
-import java.security.Security
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Collections
@@ -49,16 +50,19 @@ class DynamicCertManager(
     )
 
     fun getOrCreateLeaf(host: String): Pair<PrivateKey, Array<X509Certificate>> {
-        val cleanHost = host.trim().lowercase().ifBlank { "localhost" }
+        val cleanHost = sanitizeHostForCert(host)
         leafCache[cleanHost]?.let { return it }
         synchronized(leafLock) {
             leafCache[cleanHost]?.let { return it }
             val now = System.currentTimeMillis()
             val notBefore = Date(now - 24L * 60L * 60L * 1000L)
             val notAfter = Date(now + 365L * 24L * 60L * 60L * 1000L)
-            val serial = BigInteger(128, SecureRandom()).abs()
+            val serial = nextPositiveSerial()
             val issuer = X500Name.getInstance(caCert.subjectX500Principal.encoded)
-            val subject = X500Name("CN=$cleanHost, O=BigEye Proxy")
+            val subject = X500NameBuilder(BCStyle.INSTANCE)
+                .addRDN(BCStyle.CN, cleanHost)
+                .addRDN(BCStyle.O, "BigEye Proxy")
+                .build()
 
             val builder = JcaX509v3CertificateBuilder(
                 issuer,
@@ -118,31 +122,36 @@ class DynamicCertManager(
     }
 
     companion object {
-        init {
-            ensureProvider()
+        private val secureRandom = SecureRandom()
+        private val bcProviderInstance: BouncyCastleProvider by lazy { BouncyCastleProvider() }
+
+        private fun bcProvider(): BouncyCastleProvider = bcProviderInstance
+
+        private fun nextPositiveSerial(): BigInteger {
+            // Strictly positive 128-bit ASN.1 serial number (>= 1)
+            return BigInteger(127, secureRandom).add(BigInteger.ONE)
         }
 
-        private fun bcProvider(): BouncyCastleProvider {
-            ensureProvider()
-            return Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) as BouncyCastleProvider
-        }
-
-        private fun ensureProvider() {
-            val existing = Security.getProvider(BouncyCastleProvider.PROVIDER_NAME)
-            if (existing == null || existing.javaClass != BouncyCastleProvider::class.java) {
-                Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME)
-                Security.insertProviderAt(BouncyCastleProvider(), 1)
-            }
+        internal fun sanitizeHostForCert(host: String): String {
+            val cleaned = host.trim()
+                .lowercase()
+                .filter { it.code >= 0x20 && it != '\u007f' }
+                .take(253)
+            return cleaned.ifBlank { "localhost" }
         }
 
         fun generateRootCa(commonName: String = "BigEye Root CA"): Pair<String, String> {
-            ensureProvider()
             val kp = generateRsaKeyPair(2048)
             val now = System.currentTimeMillis()
             val notBefore = Date(now - 24L * 60L * 60L * 1000L)
             val notAfter = Date(now + 10L * 365L * 24L * 60L * 60L * 1000L)
-            val serial = BigInteger(128, SecureRandom()).abs()
-            val subject = X500Name("CN=$commonName, O=BigEye Security, OU=Root Inspection")
+            val serial = nextPositiveSerial()
+            val safeCn = commonName.trim().filter { it.code >= 0x20 && it != '\u007f' }.ifBlank { "BigEye Root CA" }
+            val subject = X500NameBuilder(BCStyle.INSTANCE)
+                .addRDN(BCStyle.CN, safeCn)
+                .addRDN(BCStyle.O, "BigEye Security")
+                .addRDN(BCStyle.OU, "Root Inspection")
+                .build()
 
             val builder = JcaX509v3CertificateBuilder(
                 subject,
@@ -181,7 +190,6 @@ class DynamicCertManager(
         }
 
         fun fromPem(certPem: String, keyPem: String): DynamicCertManager {
-            ensureProvider()
             val cf = CertificateFactory.getInstance("X.509")
             val cert = cf.generateCertificate(ByteArrayInputStream(certPem.toByteArray())) as X509Certificate
             val converter = JcaPEMKeyConverter().setProvider(bcProvider())
@@ -206,7 +214,7 @@ class DynamicCertManager(
 
         private fun generateRsaKeyPair(bits: Int): KeyPair {
             val gen = KeyPairGenerator.getInstance("RSA")
-            gen.initialize(bits, SecureRandom())
+            gen.initialize(bits, secureRandom)
             return gen.generateKeyPair()
         }
 

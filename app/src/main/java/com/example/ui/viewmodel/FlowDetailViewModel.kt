@@ -10,6 +10,7 @@ import com.example.capture.ExportFormat
 import com.example.capture.ExportManager
 import com.example.data.local.TrafficFlowEntity
 import com.example.ui.common.encodeHeadersList
+import com.example.util.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,7 +51,7 @@ class FlowDetailViewModel(private val container: BigEyeContainer) : ViewModel() 
             _replayResult.value = ReplayResultState(isLoading = true)
             val start = System.currentTimeMillis()
             val result = withContext(Dispatchers.IO) {
-                runCatching {
+                runSuspendCatching {
                     val headerPairs = headersText.lines().mapNotNull { line ->
                         val idx = line.indexOf(':')
                         if (idx <= 0) null
@@ -140,7 +141,7 @@ class FlowDetailViewModel(private val container: BigEyeContainer) : ViewModel() 
     fun exportCaptures(context: Context, format: ExportFormat, singleFlow: TrafficFlowEntity) {
         viewModelScope.launch {
             val fileResult = withContext(Dispatchers.IO) {
-                runCatching {
+                runSuspendCatching {
                     val hydrated = singleFlow.copy(
                         requestBody = bodyFileStore.readFullBody(singleFlow.requestBody, singleFlow.requestBodyFile),
                         responseBody = bodyFileStore.readFullBody(singleFlow.responseBody, singleFlow.responseBodyFile),

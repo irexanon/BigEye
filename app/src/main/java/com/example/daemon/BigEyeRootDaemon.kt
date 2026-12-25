@@ -172,9 +172,9 @@ object BigEyeRootDaemon {
         dnsRelay: DnsRelayServer,
         statsCollector: NetStatsCollector,
     ) {
-        // Verify peer UID using kernel SO_PEERCRED — no secret token on command line
+        // Verify peer UID using kernel SO_PEERCRED — fail closed if --client-uid is missing/invalid
         val peerUid = runCatching { socket.peerCredentials.uid }.getOrDefault(-1)
-        if (allowedClientUid > 0 && peerUid != allowedClientUid && peerUid != 0) {
+        if (!isPeerUidAuthorized(peerUid, allowedClientUid)) {
             runCatching { socket.close() }
             return
         }
@@ -260,6 +260,32 @@ object BigEyeRootDaemon {
         }
     }
 
+    internal fun isPeerUidAuthorized(peerUid: Int, allowedUid: Int): Boolean {
+        if (peerUid < 0) return false
+        if (peerUid == 0) return true
+        if (allowedUid <= 0) return false
+        return peerUid == allowedUid
+    }
+
+    internal fun isSafePcapPath(outputPath: String): Boolean {
+        if (outputPath.isBlank()) return false
+        if (outputPath.any { it.code < 0x20 || it == '\u007f' }) return false
+        if (outputPath.contains("..")) return false
+        val canonical = runCatching { File(outputPath).canonicalPath }.getOrNull() ?: return false
+        val allowedRoots = listOf(
+            "/data/data/com.bigeye.app/cache/",
+            "/data/data/com.bigeye.app/files/",
+            "/data/user/0/com.bigeye.app/cache/",
+            "/data/user/0/com.bigeye.app/files/",
+            "/data/user_de/0/com.bigeye.app/cache/",
+            "/data/user_de/0/com.bigeye.app/files/",
+        )
+        val inAllowedRoot = allowedRoots.any { canonical.startsWith(it) }
+        val validExt = canonical.endsWith(".pcap", ignoreCase = true) ||
+            canonical.endsWith(".pcapng", ignoreCase = true)
+        return inAllowedRoot && validExt
+    }
+
     private fun syncPcapCapture(
         enabled: Boolean,
         outputPath: String,
@@ -270,6 +296,16 @@ object BigEyeRootDaemon {
             stopPcapCapture()
             return
         }
+        if (!isSafePcapPath(outputPath)) {
+            stopPcapCapture()
+            pcapMode = "FLOW_PCAPNG"
+            return
+        }
+        val safePath = runCatching { File(outputPath).canonicalPath }.getOrNull() ?: run {
+            stopPcapCapture()
+            pcapMode = "FLOW_PCAPNG"
+            return
+        }
         val uidSig = if (globalCaptureAll) "ALL" else inspectedUids.sorted().joinToString(",")
         if (tcpdumpProcess?.isAlive == true && uidSig == lastPcapUidSignature) return
         if (tcpdumpProcess?.isAlive == true) {
@@ -277,8 +313,12 @@ object BigEyeRootDaemon {
             tcpdumpProcess = null
         }
 
-        val tcpdumpBin = listOf("/system/xbin/tcpdump", "/system/bin/tcpdump", "/data/local/tmp/tcpdump")
-            .firstOrNull { File(it).canExecute() }
+        // Only execute tcpdump from read-only system/vendor partitions (never /data/local/tmp)
+        val tcpdumpBin = listOf("/system/xbin/tcpdump", "/system/bin/tcpdump", "/vendor/bin/tcpdump")
+            .firstOrNull { path ->
+                val f = File(path)
+                f.isFile && f.canExecute()
+            }
         if (tcpdumpBin == null) {
             pcapMode = "FLOW_PCAPNG"
             lastPcapUidSignature = uidSig
@@ -288,9 +328,9 @@ object BigEyeRootDaemon {
         val useNflog = !globalCaptureAll && inspectedUids.isNotEmpty() && supportsNflog(tcpdumpBin)
         val iface = if (useNflog) "nflog:100" else "any"
         runCatching {
-            File(outputPath).parentFile?.mkdirs()
+            File(safePath).parentFile?.mkdirs()
             tcpdumpProcess = ProcessBuilder(
-                tcpdumpBin, "-i", iface, "-s", "0", "-U", "-w", outputPath,
+                tcpdumpBin, "-i", iface, "-s", "0", "-U", "-w", safePath,
             ).redirectErrorStream(true).start()
             pcapMode = if (useNflog) "NFLOG_UID" else "TCPDUMP_GLOBAL"
             lastPcapUidSignature = uidSig

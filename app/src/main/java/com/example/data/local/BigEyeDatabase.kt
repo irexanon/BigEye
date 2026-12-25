@@ -135,6 +135,7 @@ abstract class BigEyeDatabase : RoomDatabase() {
                     BigEyeDatabase::class.java,
                     "bigeye_telemetry.db",
                 ).addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { instance = it }

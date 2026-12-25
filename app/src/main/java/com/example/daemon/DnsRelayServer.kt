@@ -3,8 +3,8 @@ package com.example.daemon
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -24,7 +24,13 @@ class DnsRelayServer(
     private val running = AtomicBoolean(false)
     private var ipv4Socket: DatagramSocket? = null
     private var ipv6Socket: DatagramSocket? = null
-    private val ipToDomain = ConcurrentHashMap<String, String>()
+    private val ipToDomain: MutableMap<String, String> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, String>(512, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
+                return size > MAX_IP_DOMAIN_ENTRIES
+            }
+        }
+    )
 
     @Volatile
     var ipv6Bound: Boolean = false
@@ -188,9 +194,22 @@ class DnsRelayServer(
     private fun parseAnswerIps(packet: ByteArray): List<String> = companionParseAnswerIps(packet)
 
     companion object {
+        private const val MAX_IP_DOMAIN_ENTRIES = 4096
+
         internal fun companionBuildNxDomain(query: ByteArray): ByteArray? {
             if (query.size < 12) return null
-            val resp = query.copyOf()
+            val qdCount = ((query[4].toInt() and 0xFF) shl 8) or (query[5].toInt() and 0xFF)
+            var questionEnd = 12
+            repeat(qdCount) {
+                val afterName = skipName(query, questionEnd)
+                if (afterName + 4 > query.size) {
+                    questionEnd = query.size
+                    return@repeat
+                }
+                questionEnd = afterName + 4
+            }
+            // Truncate trailing EDNS0 OPT / additional bytes since ARCOUNT is cleared to 0
+            val resp = query.copyOf(questionEnd.coerceIn(12, query.size))
             resp[2] = ((resp[2].toInt() and 0x79) or 0x80).toByte()
             resp[3] = ((resp[3].toInt() and 0x70) or 0x83).toByte()
             resp[6] = 0; resp[7] = 0

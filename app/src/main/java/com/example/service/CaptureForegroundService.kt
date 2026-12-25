@@ -18,6 +18,7 @@ import com.example.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
@@ -27,16 +28,24 @@ import kotlinx.coroutines.launch
 class CaptureForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var isInForeground = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            serviceScope.launch {
-                val app = application as? BigEyeApplication
-                app?.container?.rootShell?.stopEngine()
+            if (isInForeground) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                isInForeground = false
+            }
+            val app = application as? BigEyeApplication
+            val stopJob = serviceScope.launch {
+                runCatching { app?.container?.rootShell?.stopEngine() }
+                stopSelf(startId)
+            }
+            if (app == null) {
+                stopJob.cancel()
+                stopSelf(startId)
             }
             return START_NOT_STICKY
         }
@@ -56,7 +65,14 @@ class CaptureForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        isInForeground = true
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        isInForeground = false
+        serviceScope.cancel()
+        super.onDestroy()
     }
 
     private fun ensureChannel() {
@@ -96,7 +112,7 @@ class CaptureForegroundService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_bigeye)
             .setContentTitle(getString(R.string.notification_capture_title))
             .setContentText(subtitle)
             .setOngoing(true)

@@ -30,9 +30,19 @@ class BodyFileStore(context: Context) {
         )
     }
 
+    private fun resolveSafeFile(fileRef: String): File? {
+        if (fileRef.isBlank() || fileRef.contains('/') || fileRef.contains('\\') || fileRef.contains("..") || fileRef.contains('\u0000')) {
+            return null
+        }
+        return runCatching {
+            val baseCanonical = bodiesDir.canonicalFile
+            val candidate = File(baseCanonical, fileRef).canonicalFile
+            if (candidate.parentFile == baseCanonical) candidate else null
+        }.getOrNull()
+    }
+
     fun readFullBody(inlineBody: String, fileRef: String): String {
-        if (fileRef.isBlank()) return inlineBody
-        val file = File(bodiesDir, fileRef)
+        val file = resolveSafeFile(fileRef) ?: return inlineBody
         return if (file.exists()) {
             runCatching { file.readText(Charsets.UTF_8) }.getOrDefault(inlineBody)
         } else {
@@ -41,8 +51,8 @@ class BodyFileStore(context: Context) {
     }
 
     fun deleteFile(fileRef: String) {
-        if (fileRef.isBlank()) return
-        runCatching { File(bodiesDir, fileRef).delete() }
+        val file = resolveSafeFile(fileRef) ?: return
+        runCatching { file.delete() }
     }
 
     fun pruneOlderThan(cutoffMs: Long) {

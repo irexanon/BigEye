@@ -269,9 +269,33 @@ class MitmRuleEngine(
         return hostOk && pathOk
     }
 
-    private fun wildcardMatch(pattern: String, value: String): Boolean {
+    internal fun wildcardMatch(pattern: String, value: String): Boolean {
         if (pattern == "*") return true
-        val regexPattern = pattern.split("*").joinToString(".*") { Regex.escape(it) }
-        return Regex("^$regexPattern$", RegexOption.IGNORE_CASE).matches(value)
+        var p = 0
+        var v = 0
+        var starIdx = -1
+        var matchIdx = 0
+        val pLen = pattern.length
+        val vLen = value.length
+        while (v < vLen) {
+            if (p < pLen && pattern[p] == '*') {
+                starIdx = p
+                matchIdx = v
+                p++
+            } else if (p < pLen && pattern[p].equals(value[v], ignoreCase = true)) {
+                p++
+                v++
+            } else if (starIdx != -1) {
+                p = starIdx + 1
+                matchIdx++
+                v = matchIdx
+            } else {
+                return false
+            }
+        }
+        while (p < pLen && pattern[p] == '*') {
+            p++
+        }
+        return p == pLen
     }
 }

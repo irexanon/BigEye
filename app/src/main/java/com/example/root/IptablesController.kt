@@ -187,13 +187,21 @@ object IptablesController {
         policies: List<AppInspectionPolicyEntity>,
         domainRules: List<DomainRuleEntity>,
     ): String {
+        require(Regex("^[a-zA-Z0-9._]+$").matches(packageName)) {
+            "Invalid package name: $packageName"
+        }
         val daemonClass = BigEyeRootDaemon::class.java.name
         val socketName = DaemonProtocolVersion.UNIX_SOCKET_NAME
-        val proxyPortHex = String.format("%04X", proxyPort.coerceIn(1, 65535))
+        val safeProxyPort = proxyPort.coerceIn(1, 65535)
+        val safeDnsPort = dnsPort.coerceIn(1, 65535)
+        val proxyPortHex = String.format("%04X", safeProxyPort)
+        val quotedPkg = SystemCaManager.shellSingleQuote(packageName)
+        val quotedCert = SystemCaManager.shellSingleQuote(caCertPath)
+        val quotedKey = SystemCaManager.shellSingleQuote(caKeyPath)
         val applyFull = buildApplyScript(
             appUid = appUid,
-            proxyPort = proxyPort,
-            dnsPort = dnsPort,
+            proxyPort = safeProxyPort,
+            dnsPort = safeDnsPort,
             globalCaptureAll = globalCaptureAll,
             interceptDnsForAll = interceptDnsForAll,
             policies = policies,
@@ -205,15 +213,15 @@ object IptablesController {
         return """
 #!/system/bin/sh
 sleep 15
-APK_PATH=${'$'}(pm path $packageName 2>/dev/null | head -n 1 | cut -d: -f2)
+APK_PATH=${'$'}(pm path $quotedPkg 2>/dev/null | head -n 1 | cut -d: -f2)
 if [ -n "${'$'}APK_PATH" ] && [ -f "${'$'}APK_PATH" ]; then
     CLASSPATH="${'$'}APK_PATH" nohup /system/bin/app_process /system/bin $daemonClass \
         --socket-name=$socketName \
         --client-uid=$appUid \
-        --proxy-port=$proxyPort \
-        --dns-port=$dnsPort \
-        --ca-cert-file="$caCertPath" \
-        --ca-key-file="$caKeyPath" \
+        --proxy-port=$safeProxyPort \
+        --dns-port=$safeDnsPort \
+        --ca-cert-file=$quotedCert \
+        --ca-key-file=$quotedKey \
         >/dev/null 2>&1 &
     DAEMON_PID=${'$'}!
     READY=0

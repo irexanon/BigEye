@@ -258,6 +258,7 @@ fun FlowDetailContent(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val copiedMsg = stringResource(R.string.flow_copied_curl)
+    val curlClipboardLabel = stringResource(R.string.clipboard_label_curl)
     var curlCopied by remember { mutableStateOf(false) }
 
     LaunchedEffect(curlCopied) {
@@ -270,7 +271,7 @@ fun FlowDetailContent(
     val copyCurlAction: () -> Unit = {
         val curl = buildCurlCommand(flow.copy(requestBody = fullRequestBody))
         val cm = context.getSystemService(ClipboardManager::class.java)
-        cm?.setPrimaryClip(ClipData.newPlainText("cURL", curl))
+        cm?.setPrimaryClip(ClipData.newPlainText(curlClipboardLabel, curl))
         curlCopied = true
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()

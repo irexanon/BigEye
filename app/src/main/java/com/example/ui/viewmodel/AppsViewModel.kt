@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BigEyeContainer
@@ -7,11 +8,11 @@ import com.example.R
 import com.example.data.local.AppInspectionPolicyEntity
 import com.example.data.prefs.FeatureGuideId
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -28,7 +29,10 @@ data class AppsUiState(
     fun hasSeenGuide(guide: FeatureGuideId): Boolean = guide.name in seenGuides
 }
 
-class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
+class AppsViewModel(
+    private val container: BigEyeContainer,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+) : ViewModel() {
 
     private val dao = container.dao
     private val appsRepo = container.appsRepo
@@ -36,9 +40,13 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
     private val caManager = container.caManager
     private val xposedMonitor = container.xposedMonitor
 
-    private val searchQuery = MutableStateFlow("")
-    private val filterMode = MutableStateFlow(AppFilterMode.ALL)
-    private val sortMode = MutableStateFlow(AppSortMode.SENT_BYTES)
+    private val searchQuery = savedStateHandle.getStateFlow(KEY_SEARCH_QUERY, "")
+    private val filterMode = savedStateHandle.getStateFlow(KEY_FILTER_MODE, AppFilterMode.ALL.name).map { name ->
+        runCatching { AppFilterMode.valueOf(name) }.getOrDefault(AppFilterMode.ALL)
+    }
+    private val sortMode = savedStateHandle.getStateFlow(KEY_SORT_MODE, AppSortMode.SENT_BYTES.name).map { name ->
+        runCatching { AppSortMode.valueOf(name) }.getOrDefault(AppSortMode.SENT_BYTES)
+    }
 
     private val filterGroupFlow = combine(
         searchQuery,
@@ -123,15 +131,15 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppsUiState())
 
     fun setSearchQuery(query: String) {
-        searchQuery.value = query
+        savedStateHandle[KEY_SEARCH_QUERY] = query
     }
 
     fun setFilterMode(mode: AppFilterMode) {
-        filterMode.value = mode
+        savedStateHandle[KEY_FILTER_MODE] = mode.name
     }
 
     fun setSortMode(mode: AppSortMode) {
-        sortMode.value = mode
+        savedStateHandle[KEY_SORT_MODE] = mode.name
     }
 
     fun markGuideSeen(guide: FeatureGuideId) {
@@ -183,4 +191,10 @@ class AppsViewModel(private val container: BigEyeContainer) : ViewModel() {
         val showSystemApps: Boolean,
         val seenGuides: Set<String>,
     )
+
+    companion object {
+        private const val KEY_SEARCH_QUERY = "apps_search_query"
+        private const val KEY_FILTER_MODE = "apps_filter_mode"
+        private const val KEY_SORT_MODE = "apps_sort_mode"
+    }
 }

@@ -34,11 +34,15 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(isDark) {
-                val style = SystemBarStyle.auto(
+                val statusStyle = SystemBarStyle.auto(
                     lightScrim = AndroidColor.TRANSPARENT,
                     darkScrim = AndroidColor.TRANSPARENT,
                 ) { isDark }
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                val navStyle = SystemBarStyle.auto(
+                    lightScrim = AndroidColor.argb(0xe6, 0xFF, 0xFF, 0xFF),
+                    darkScrim = AndroidColor.argb(0x80, 0x1b, 0x1b, 0x1b),
+                ) { isDark }
+                enableEdgeToEdge(statusBarStyle = statusStyle, navigationBarStyle = navStyle)
             }
 
             BigEyeTheme(

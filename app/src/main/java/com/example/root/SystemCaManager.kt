@@ -108,17 +108,19 @@ class SystemCaManager(
         val fp = computeSha256Fingerprint(certPem)
         val trustedLocally = verifyCertInAndroidCaStore(certPem)
 
+        val safeHash = requireValidHashName(hashName)
+
         val probeCmd = """
             APEX=0; SYS=0; ZYG=0; BOOT=0
-            [ -f /apex/com.android.conscrypt/cacerts/$hashName ] && APEX=1
-            [ -f /system/etc/security/cacerts/$hashName ] && SYS=1
+            [ -f /apex/com.android.conscrypt/cacerts/$safeHash ] && APEX=1
+            [ -f /system/etc/security/cacerts/$safeHash ] && SYS=1
             ZPID=${'$'}(pidof zygote64 2>/dev/null | awk '{print ${'$'}1}')
             [ -z "${'$'}ZPID" ] && ZPID=${'$'}(pidof zygote 2>/dev/null | awk '{print ${'$'}1}')
             if [ -n "${'$'}ZPID" ]; then
                 if [ -d /apex/com.android.conscrypt/cacerts ]; then
-                    nsenter --mount=/proc/${'$'}ZPID/ns/mnt -- test -f /apex/com.android.conscrypt/cacerts/$hashName 2>/dev/null && ZYG=1
+                    nsenter --mount=/proc/${'$'}ZPID/ns/mnt -- test -f /apex/com.android.conscrypt/cacerts/$safeHash 2>/dev/null && ZYG=1
                 else
-                    nsenter --mount=/proc/${'$'}ZPID/ns/mnt -- test -f /system/etc/security/cacerts/$hashName 2>/dev/null && ZYG=1
+                    nsenter --mount=/proc/${'$'}ZPID/ns/mnt -- test -f /system/etc/security/cacerts/$safeHash 2>/dev/null && ZYG=1
                 fi
             fi
             [ -f /data/adb/service.d/bigeye_ca.sh ] && BOOT=1
@@ -229,17 +231,37 @@ class SystemCaManager(
     }
 
     companion object {
+        private val HASH_NAME_REGEX = Regex("^[0-9a-fA-F]{8}\\.[0-9]+$")
+
+        internal fun requireValidHashName(hashName: String): String {
+            val trimmed = hashName.trim()
+            require(HASH_NAME_REGEX.matches(trimmed)) { "Invalid Android CA hash filename: $hashName" }
+            return trimmed
+        }
+
+        internal fun shellSingleQuote(value: String): String {
+            require(!value.contains('\u0000') && !value.contains('\n') && !value.contains('\r')) {
+                "Invalid control characters in shell argument"
+            }
+            return "'" + value.replace("'", "'\"'\"'") + "'"
+        }
+
         fun buildInstallScript(sourcePath: String, hashName: String, installBootScript: Boolean): String {
+            val safeHash = requireValidHashName(hashName)
+            val quotedSource = shellSingleQuote(sourcePath)
             val core = """
-                SRC="$sourcePath"
+                SRC=$quotedSource
                 if [ ! -f "${'$'}SRC" ]; then
                     echo "Missing source CA file: ${'$'}SRC" >&2
                     exit 1
                 fi
 
-                STAGE="/data/local/tmp/bigeye_ca_stage"
+                mkdir -p /data/adb/bigeye || exit 1
+                chmod 0700 /data/adb/bigeye || true
+                STAGE="/data/adb/bigeye/ca_stage_${'$'}${'$'}"
                 rm -rf "${'$'}STAGE" 2>/dev/null || true
                 mkdir -p "${'$'}STAGE" || exit 1
+                chmod 0700 "${'$'}STAGE" || exit 1
 
                 for P in /apex/com.android.conscrypt/cacerts /system/etc/security/cacerts; do
                     while mountpoint -q "${'$'}P" 2>/dev/null || grep -q " ${'$'}P " /proc/mounts 2>/dev/null; do
@@ -252,7 +274,7 @@ class SystemCaManager(
                 elif [ -d /system/etc/security/cacerts ]; then
                     cp -f /system/etc/security/cacerts/* "${'$'}STAGE/" 2>/dev/null || true
                 fi
-                cp -f "${'$'}SRC" "${'$'}STAGE/$hashName" || exit 1
+                cp -f "${'$'}SRC" "${'$'}STAGE/$safeHash" || exit 1
 
                 mkdir -p /system/etc/security/cacerts 2>/dev/null || true
                 mount -t tmpfs tmpfs /system/etc/security/cacerts || exit 1
@@ -294,22 +316,26 @@ class SystemCaManager(
                 $core
                 if [ -d /data/adb/service.d ] || mkdir -p /data/adb/service.d 2>/dev/null; then
                     mkdir -p /data/adb/bigeye
-                    cp -f "$sourcePath" "/data/adb/bigeye/$hashName"
-                    chmod 0644 "/data/adb/bigeye/$hashName"
+                    chmod 0700 /data/adb/bigeye || true
+                    cp -f $quotedSource "/data/adb/bigeye/$safeHash"
+                    chmod 0644 "/data/adb/bigeye/$safeHash"
                     cat << 'EOF' > /data/adb/service.d/bigeye_ca.sh
 #!/system/bin/sh
 sleep 15
-SRC="/data/adb/bigeye/$hashName"
+SRC="/data/adb/bigeye/$safeHash"
 [ -f "${'$'}SRC" ] || exit 0
-STAGE="/data/local/tmp/bigeye_ca_stage"
+mkdir -p /data/adb/bigeye || exit 0
+chmod 0700 /data/adb/bigeye 2>/dev/null || true
+STAGE="/data/adb/bigeye/ca_stage_${'$'}${'$'}"
 rm -rf "${'$'}STAGE" 2>/dev/null || true
 mkdir -p "${'$'}STAGE" || exit 0
+chmod 0700 "${'$'}STAGE" || exit 0
 if [ -d /apex/com.android.conscrypt/cacerts ]; then
     cp -f /apex/com.android.conscrypt/cacerts/* "${'$'}STAGE/" 2>/dev/null || true
 elif [ -d /system/etc/security/cacerts ]; then
     cp -f /system/etc/security/cacerts/* "${'$'}STAGE/" 2>/dev/null || true
 fi
-cp -f "${'$'}SRC" "${'$'}STAGE/$hashName"
+cp -f "${'$'}SRC" "${'$'}STAGE/$safeHash"
 mount -t tmpfs tmpfs /system/etc/security/cacerts || exit 0
 cp -f "${'$'}STAGE"/* /system/etc/security/cacerts/
 rm -rf "${'$'}STAGE" 2>/dev/null || true
@@ -332,9 +358,15 @@ EOF
         }
 
         fun buildUninstallScript(hashName: String): String {
+            val safeHash = hashName.trim().takeIf { HASH_NAME_REGEX.matches(it) }
+            val rmHashLine = if (safeHash != null) {
+                """rm -f "/system/etc/security/cacerts/$safeHash" "/data/adb/bigeye/$safeHash" 2>/dev/null || true"""
+            } else {
+                ""
+            }
             return """
                 rm -f /data/adb/service.d/bigeye_ca.sh 2>/dev/null || true
-                rm -rf /data/local/tmp/bigeye_ca_stage /data/local/tmp/bigeye_cacerts /data/local/tmp/bigeye_syscacerts 2>/dev/null || true
+                rm -rf /data/adb/bigeye/ca_stage_* /data/local/tmp/bigeye_ca_stage /data/local/tmp/bigeye_cacerts /data/local/tmp/bigeye_syscacerts 2>/dev/null || true
                 if [ -d /apex/com.android.conscrypt/cacerts ]; then
                     for ZPID in ${'$'}(pidof zygote zygote64 webview_zygote system_server 2>/dev/null); do
                         nsenter --mount=/proc/${'$'}ZPID/ns/mnt -- umount -l /apex/com.android.conscrypt/cacerts 2>/dev/null || true
@@ -345,7 +377,7 @@ EOF
                     umount -l /apex/com.android.conscrypt/cacerts 2>/dev/null || true
                 fi
                 umount -l /system/etc/security/cacerts 2>/dev/null || true
-                rm -f "/system/etc/security/cacerts/$hashName" 2>/dev/null || true
+                $rmHashLine
             """.trimIndent()
         }
     }

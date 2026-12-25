@@ -80,6 +80,7 @@ class BigEyeXposedModule : XposedModule() {
             hookCount += hookOkHttpCertificatePinner(cl)
         }
         hookCount += hookWebViewClientSslError(cl, bigeyeCa)
+        clearStartMarker(guardDir)
         log(
             Log.INFO,
             TAG,
@@ -175,6 +176,15 @@ class BigEyeXposedModule : XposedModule() {
                 true
             }
         }.getOrDefault(true)
+    }
+
+    private fun clearStartMarker(dir: File) {
+        runCatching {
+            val marker = File(dir, "starts.log")
+            if (marker.exists()) {
+                marker.delete()
+            }
+        }
     }
 
     private class CheckTrustedRecursiveHooker(

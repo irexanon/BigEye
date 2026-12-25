@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
@@ -13,13 +14,17 @@ import com.example.data.local.ConnectionEventEntity
 import com.example.data.local.DomainRuleEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,22 +38,34 @@ data class LiveUiState(
     val daemonRunning: Boolean = false,
 )
 
-class LiveViewModel(private val container: BigEyeContainer) : ViewModel() {
+class LiveViewModel(
+    private val container: BigEyeContainer,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+) : ViewModel() {
 
     private val dao = container.dao
     private val rootShell = container.rootShell
 
-    private val searchQuery = MutableStateFlow("")
-    private val selectedChip = MutableStateFlow(ConnectionFilterChip.ALL)
-    private val livePaused = MutableStateFlow(false)
+    private val searchQuery = savedStateHandle.getStateFlow(KEY_SEARCH_QUERY, "")
+    private val selectedChipName = savedStateHandle.getStateFlow(KEY_SELECTED_CHIP, ConnectionFilterChip.ALL.name)
+    private val selectedChip = selectedChipName.map { name ->
+        runCatching { ConnectionFilterChip.valueOf(name) }.getOrDefault(ConnectionFilterChip.ALL)
+    }
+    private val livePaused = savedStateHandle.getStateFlow(KEY_LIVE_PAUSED, false)
     private val frozenConnections = MutableStateFlow<List<ConnectionEventEntity>>(emptyList())
 
-    @OptIn(ExperimentalCoroutinesApi::class)
+    init {
+        if (livePaused.value) {
+            refreshFrozenSnapshot()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     val pagedConnections: Flow<PagingData<ConnectionEventEntity>> = combine(
         selectedChip,
-        searchQuery,
+        searchQuery.map { it.trim() }.debounce(200L).distinctUntilChanged(),
     ) { chip, query ->
-        chip to query.trim()
+        chip to query
     }.flatMapLatest { (chip, query) ->
         Pager(
             config = PagingConfig(pageSize = 40, prefetchDistance = 20, enablePlaceholders = false),
@@ -86,14 +103,14 @@ class LiveViewModel(private val container: BigEyeContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), LiveUiState())
 
     fun setSearchQuery(query: String) {
-        searchQuery.value = query
+        savedStateHandle[KEY_SEARCH_QUERY] = query
         if (livePaused.value) {
             refreshFrozenSnapshot()
         }
     }
 
     fun setConnectionFilterChip(chip: ConnectionFilterChip) {
-        selectedChip.value = chip
+        savedStateHandle[KEY_SELECTED_CHIP] = chip.name
         if (livePaused.value) {
             refreshFrozenSnapshot()
         }
@@ -106,12 +123,13 @@ class LiveViewModel(private val container: BigEyeContainer) : ViewModel() {
         } else {
             frozenConnections.value = emptyList()
         }
-        livePaused.value = next
+        savedStateHandle[KEY_LIVE_PAUSED] = next
     }
 
     private fun refreshFrozenSnapshot() {
         viewModelScope.launch {
-            val chip = selectedChip.value
+            val chip = runCatching { ConnectionFilterChip.valueOf(selectedChipName.value) }
+                .getOrDefault(ConnectionFilterChip.ALL)
             val q = searchQuery.value.trim()
             val snapshot = withContext(Dispatchers.IO) {
                 dao.getRecentConnections(300).filter { c ->
@@ -182,4 +200,10 @@ class LiveViewModel(private val container: BigEyeContainer) : ViewModel() {
         val paused: Boolean,
         val frozen: List<ConnectionEventEntity>,
     )
+
+    companion object {
+        private const val KEY_SEARCH_QUERY = "live_search_query"
+        private const val KEY_SELECTED_CHIP = "live_selected_chip"
+        private const val KEY_LIVE_PAUSED = "live_paused"
+    }
 }

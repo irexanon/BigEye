@@ -550,4 +550,5 @@
     <string name="banner_history_cleared">Cleared all captured traffic, alerts, and stats</string>
     <string name="banner_root_unavailable">Root shell unavailable</string>
     <string name="banner_replay_failed">Replay failed</string>
+    <string name="clipboard_label_curl">cURL command</string>
 </resources>

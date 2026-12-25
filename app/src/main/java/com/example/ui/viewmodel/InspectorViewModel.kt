@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
@@ -19,17 +20,21 @@ import com.example.data.prefs.FeatureGuideId
 import com.example.data.prefs.UserPreferences
 import com.example.root.CaStatus
 import com.example.root.DaemonRuntimeState
+import com.example.util.runSuspendCatching
 import com.example.xposed.XposedStatusSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,7 +51,10 @@ data class InspectorUiState(
     val prefs: UserPreferences = UserPreferences(),
 )
 
-class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
+class InspectorViewModel(
+    private val container: BigEyeContainer,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+) : ViewModel() {
 
     private val dao = container.dao
     private val prefsRepo = container.prefsRepo
@@ -55,16 +63,20 @@ class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
     private val caManager = container.caManager
     private val xposedMonitor = container.xposedMonitor
 
-    private val searchQuery = MutableStateFlow("")
-    private val subTab = MutableStateFlow(InspectorSubTab.FLOWS)
-    private val selectedChip = MutableStateFlow(FlowFilterChip.ALL)
+    private val searchQuery = savedStateHandle.getStateFlow(KEY_SEARCH_QUERY, "")
+    private val subTab = savedStateHandle.getStateFlow(KEY_SUB_TAB, InspectorSubTab.FLOWS.name).map { name ->
+        runCatching { InspectorSubTab.valueOf(name) }.getOrDefault(InspectorSubTab.FLOWS)
+    }
+    private val selectedChip = savedStateHandle.getStateFlow(KEY_SELECTED_CHIP, FlowFilterChip.ALL.name).map { name ->
+        runCatching { FlowFilterChip.valueOf(name) }.getOrDefault(FlowFilterChip.ALL)
+    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     val pagedFlows: Flow<PagingData<TrafficFlowEntity>> = combine(
         selectedChip,
-        searchQuery,
+        searchQuery.map { it.trim() }.debounce(200L).distinctUntilChanged(),
     ) { chip, query ->
-        chip to query.trim()
+        chip to query
     }.flatMapLatest { (chip, query) ->
         Pager(
             config = PagingConfig(pageSize = 40, prefetchDistance = 20, enablePlaceholders = false),
@@ -118,15 +130,15 @@ class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), InspectorUiState())
 
     fun setSearchQuery(query: String) {
-        searchQuery.value = query
+        savedStateHandle[KEY_SEARCH_QUERY] = query
     }
 
     fun setInspectorSubTab(tab: InspectorSubTab) {
-        subTab.value = tab
+        savedStateHandle[KEY_SUB_TAB] = tab.name
     }
 
     fun setFlowFilterChip(chip: FlowFilterChip) {
-        selectedChip.value = chip
+        savedStateHandle[KEY_SELECTED_CHIP] = chip.name
     }
 
     fun toggleGlobalCaptureAll(enabled: Boolean) {
@@ -227,7 +239,7 @@ class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
     fun exportCaptures(context: Context, format: ExportFormat) {
         viewModelScope.launch {
             val fileResult = withContext(Dispatchers.IO) {
-                runCatching {
+                runSuspendCatching {
                     val flows = dao.getRecentFlows(500)
                     val conns = dao.getRecentConnections(500)
                     val livePcap = if (rootShell.daemonState.value.pcapActive) rootShell.livePcapFile else null
@@ -260,4 +272,10 @@ class InspectorViewModel(private val container: BigEyeContainer) : ViewModel() {
         val xp: XposedStatusSnapshot,
         val prefs: UserPreferences,
     )
+
+    companion object {
+        private const val KEY_SEARCH_QUERY = "inspector_search_query"
+        private const val KEY_SUB_TAB = "inspector_sub_tab"
+        private const val KEY_SELECTED_CHIP = "inspector_selected_chip"
+    }
 }

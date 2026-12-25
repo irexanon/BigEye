@@ -1,8 +1,11 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.example.BigEyeApplication
 import com.example.BigEyeContainer
 import com.example.data.InstalledAppInfo
@@ -88,15 +91,28 @@ class BigEyeViewModelFactory(
 
     constructor(application: Application) : this((application as BigEyeApplication).container)
 
-    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+        val savedStateHandle = runCatching { extras.createSavedStateHandle() }
+            .getOrElse { SavedStateHandle() }
+        return instantiate(modelClass, savedStateHandle)
+    }
+
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        return instantiate(modelClass, SavedStateHandle())
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : ViewModel> instantiate(
+        modelClass: Class<T>,
+        savedStateHandle: SavedStateHandle,
+    ): T {
         return when {
             modelClass.isAssignableFrom(ShellViewModel::class.java) -> ShellViewModel(container) as T
-            modelClass.isAssignableFrom(OverviewViewModel::class.java) -> OverviewViewModel(container) as T
-            modelClass.isAssignableFrom(AppsViewModel::class.java) -> AppsViewModel(container) as T
+            modelClass.isAssignableFrom(OverviewViewModel::class.java) -> OverviewViewModel(container, savedStateHandle) as T
+            modelClass.isAssignableFrom(AppsViewModel::class.java) -> AppsViewModel(container, savedStateHandle) as T
             modelClass.isAssignableFrom(AppDetailViewModel::class.java) -> AppDetailViewModel(container) as T
-            modelClass.isAssignableFrom(LiveViewModel::class.java) -> LiveViewModel(container) as T
-            modelClass.isAssignableFrom(InspectorViewModel::class.java) -> InspectorViewModel(container) as T
+            modelClass.isAssignableFrom(LiveViewModel::class.java) -> LiveViewModel(container, savedStateHandle) as T
+            modelClass.isAssignableFrom(InspectorViewModel::class.java) -> InspectorViewModel(container, savedStateHandle) as T
             modelClass.isAssignableFrom(FlowDetailViewModel::class.java) -> FlowDetailViewModel(container) as T
             modelClass.isAssignableFrom(RulesAndSetupViewModel::class.java) -> RulesAndSetupViewModel(container) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
